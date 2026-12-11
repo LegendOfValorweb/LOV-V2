@@ -143,7 +143,9 @@ railway link
 railway up
 ```
 
-`railway.json` and `nixpacks.toml` are already configured: build `npm run build`, start `npm run start`, health check `/api/health`. Add a PostgreSQL database, set `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_API_KEY` and `NODE_ENV=production`, then run `npm run db:push` once.
+`railway.json` and `nixpacks.toml` are already configured: build `npm run build`, start `npm run start`, health check `/api/health`. Add a PostgreSQL database and set `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_API_KEY` and `NODE_ENV=production`.
+
+The schema is created automatically on first boot: `npm start` runs `script/ensure-db.mjs`, which pushes the Drizzle schema while the database is still empty, so a fresh database never starts without tables (no manual `npm run db:push` needed). Once the schema exists the step does nothing, so later deploys never auto-apply destructive schema changes to live player data.
 
 ---
 

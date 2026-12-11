@@ -51,20 +51,22 @@ const healthHandler = (_req: Request, res: Response) => {
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);
 
-// While the app is still booting (routes and the SPA are not mounted yet) answer
-// "/" with a tiny self-refreshing page instead of Express's "Cannot GET /" —
-// the preview and platform health probes load the moment the port opens.
+// While the app is still booting (routes and the SPA are not mounted yet) hold
+// requests for "/" until it is ready, so the preview gets the real app instead
+// of Express's "Cannot GET /" during boot.
 let appReady = false;
-app.get("/", (_req: Request, res: Response, next: NextFunction) => {
-  if (appReady) {
-    return next();
+let markReady: () => void = () => {};
+const readyPromise = new Promise<void>((resolve) => {
+  markReady = resolve;
+});
+app.get("/", async (_req: Request, _res: Response, next: NextFunction) => {
+  if (!appReady) {
+    await Promise.race([
+      readyPromise,
+      new Promise((resolve) => setTimeout(resolve, 60000)),
+    ]);
   }
-  res
-    .type("html")
-    .send(
-      '<!doctype html><meta http-equiv="refresh" content="2"><title>Starting…</title>' +
-        '<body style="margin:0;height:100vh;display:grid;place-items:center;background:#0b0b0f;color:#d4af37;font:16px system-ui">Starting Legend of Valor…</body>',
-    );
+  next();
 });
 
 // Diagnostic endpoint — helps verify CORS + env var configuration
@@ -184,9 +186,9 @@ httpServer.listen(
     await setupVite(httpServer, app);
   }
 
-  // Everything is mounted: let "/" fall through to the SPA (or to Express's 404
-  // when a production deploy really has no frontend build).
+  // Everything is mounted: release any request waiting on "/".
   appReady = true;
+  markReady();
 })().catch((err) => {
   console.error("[FATAL] Server initialisation failed:", err);
   // Process stays alive so Railway's health check keeps getting a 200.
