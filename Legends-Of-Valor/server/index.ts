@@ -2,6 +2,8 @@ import express, { type Request, Response, NextFunction } from "express";
 import compression from "compression";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import fs from "fs";
+import path from "path";
 
 const app = express();
 const httpServer = createServer(app);
@@ -36,7 +38,15 @@ app.use((req, res, next) => {
 
 // Health check endpoints — Railway (and other platforms) may probe /, /health, or /api/health
 const healthHandler = (_req: Request, res: Response) => {
-  res.json({ status: "ok", timestamp: new Date().toISOString() });
+  // `spa: true` means this deployment really has the built game next to the
+  // API bundle. `spa: false` means only the backend was built (or the build
+  // was skipped), so "/" cannot serve the app — the deploy needs fixing.
+  res.json({
+    status: "ok",
+    timestamp: new Date().toISOString(),
+    commit: (process.env.RAILWAY_GIT_COMMIT_SHA || "").slice(0, 7) || "unknown",
+    spa: fs.existsSync(path.resolve(process.cwd(), "dist", "public", "index.html")),
+  });
 };
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);

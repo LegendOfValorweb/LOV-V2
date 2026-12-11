@@ -51,6 +51,17 @@ pure API server.
    - **Start**: `npm run start`
    - **Health check**: `/api/health`
 
+   > **Build output is never committed.** `dist/` is ignored (repo-root
+   > `.gitignore`). A stale `dist/index.cjs` used to be checked in, and a deploy
+   > whose build step was skipped silently ran that old bundle — an API-only
+   > server with `/` answering the health JSON. `npm start` now verifies the
+   > build first, so a half-built deploy fails loudly instead of serving an old
+   > bundle.
+   >
+   > **Verify a deploy with `/api/health`:** it reports `commit` (the deployed
+   > git SHA) and `spa` (`true` only when `dist/public/index.html` exists). If
+   > `spa` is `false`, the game is not in that deployment.
+   >
    > **Deploying the wrong branch is the usual cause of an "API-only" deploy.**
    > Railway builds the branch its service points at, so the config files above
    > must exist on that branch. If the service still answers `/api/health` with
