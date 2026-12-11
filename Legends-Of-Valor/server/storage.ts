@@ -341,9 +341,29 @@ export class DatabaseStorage implements IStorage {
         focused_shards = LEAST(focused_shards, ${MAX_SAFE}),
         training_points = LEAST(training_points, ${MAX_SAFE}),
         pet_exp = LEAST(pet_exp, ${MAX_SAFE}),
-        runes = LEAST(runes, ${MAX_SAFE})
+        runes = LEAST(runes, ${MAX_SAFE}),
+        soul_gins = LEAST(soul_gins, ${MAX_SAFE}),
+        beak_coins = LEAST(beak_coins, ${MAX_SAFE}),
+        valor_tokens = LEAST(valor_tokens, ${MAX_SAFE}),
+        bait = LEAST(bait, ${MAX_SAFE}),
+        crafting_mats = LEAST(crafting_mats, ${MAX_SAFE}),
+        mystic_shards = LEAST(mystic_shards, ${MAX_SAFE}),
+        pet_eggs = LEAST(pet_eggs, ${MAX_SAFE}),
+        rare_pet_eggs = LEAST(rare_pet_eggs, ${MAX_SAFE}),
+        epic_pet_eggs = LEAST(epic_pet_eggs, ${MAX_SAFE}),
+        mythic_pet_eggs = LEAST(mythic_pet_eggs, ${MAX_SAFE}),
+        skin_tickets = LEAST(skin_tickets, ${MAX_SAFE}),
+        rare_skin_tickets = LEAST(rare_skin_tickets, ${MAX_SAFE}),
+        epic_skin_tickets = LEAST(epic_skin_tickets, ${MAX_SAFE}),
+        mythic_skin_tickets = LEAST(mythic_skin_tickets, ${MAX_SAFE}),
+        vault_gold = LEAST(vault_gold, ${MAX_SAFE}),
+        mercenary_income_collected = LEAST(mercenary_income_collected, ${MAX_SAFE}),
+        unity_coins = LEAST(unity_coins, ${MAX_SAFE})
       WHERE id = ${id}
     `);
+    // The row was changed behind the cache's back; drop it so callers (and the
+    // admin list) read the capped values instead of the stale oversized ones.
+    evictAcct(id);
   }
 
   async getInventoryByAccount(accountId: string): Promise<InventoryItem[]> {

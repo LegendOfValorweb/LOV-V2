@@ -71,7 +71,7 @@ import { eq, sql, and, lt, lte, gt, gte, ne, desc, inArray } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getActiveWorldBoss, spawnWorldBoss, recordBossDamage, MAX_ATTACKS_PER_BOSS, getPlayerBossAttackCount } from "./world-boss";
-import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, adminMiddleware, type AuthRequest } from "./auth";
+import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, adminMiddleware, optionalAuthMiddleware, type AuthRequest } from "./auth";
 import { 
   runAutoCombat, 
   calculateCombatRewards, 
@@ -116,7 +116,7 @@ import {
 } from "@shared/schema";
 
 const MAX_PLAYERS = 999999; // Unlimited server capacity
-const MAX_PLAYERS_PER_RACE = 20; // Max 20 players per race
+const MAX_PLAYERS_PER_RACE = 50; // Max 50 players per race
 const SESSION_TIMEOUT = 30 * 60 * 1000; // 30 minutes of inactivity
 const SLEEP_TIMEOUT = 60 * 60 * 1000; // 60 minutes of inactivity to sleep the app
 
@@ -432,7 +432,14 @@ export async function registerRoutes(
 ): Promise<Server> {
 
   // Every /api/admin/* route requires a valid admin session (JWT or cookie).
-  app.use("/api/admin", authMiddleware, adminMiddleware);
+  // The acting admin is taken from that session, so handlers that read
+  // `req.body.adminId` keep working when a caller omits it, and no caller can
+  // attribute an action to a different admin account.
+  app.use("/api/admin", authMiddleware, adminMiddleware, (req: AuthRequest, _res, next) => {
+    if (!req.body || typeof req.body !== "object") req.body = {};
+    req.body.adminId = req.user.id;
+    next();
+  });
 
   // Initialize server achievements (Honour Hall)
   initServerAchievements().catch(err => console.error("[HonourHall] Init error:", err));
@@ -843,7 +850,7 @@ export async function registerRoutes(
           });
         }
 
-        // Check if the selected race is still available (max 2 per race)
+        // Check if the selected race is still available (max 50 per race)
         const raceCount = await db.select({
           count: sql<number>`count(*)::int`,
         })
@@ -1380,7 +1387,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/accounts/:id", async (req, res) => {
+  app.patch("/api/accounts/:id", optionalAuthMiddleware, async (req: AuthRequest, res) => {
     try {
       const safeNumber = z.number().max(Number.MAX_SAFE_INTEGER);
       const updateSchema = z.object({
@@ -1395,10 +1402,18 @@ export async function registerRoutes(
         stats: playerStatsSchema.optional(),
         equipped: equippedSchema.optional(),
         rank: z.enum(playerRanks).optional(),
-        // wins and losses are server-authoritative — never accept from client
+        // wins/losses are server-authoritative for players: only an admin
+        // session may set them (the admin player editor does).
+        wins: z.number().int().min(0).optional(),
+        losses: z.number().int().min(0).optional(),
       });
       
       const body = updateSchema.parse(req.body);
+
+      if (req.user?.role !== "admin") {
+        delete body.wins;
+        delete body.losses;
+      }
 
       // Validate and normalize equipped values to inventory UUIDs
       if (body.equipped) {
@@ -1961,13 +1976,13 @@ export async function registerRoutes(
       if (!account) {
         return res.status(404).json({ error: "Account not found" });
       }
-      
+
+      const { password: _pw, ...safeAccount } = account;
       if (account.role === "player") {
-        const { password: _, ...safeAccount } = account;
         broadcastToAdmins("playerUpdate", safeAccount);
       }
-      
-      res.json({ success: true, account });
+
+      res.json({ success: true, account: safeAccount });
     } catch (error) {
       console.error("Failed to cap resources:", error);
       res.status(500).json({ error: "Failed to cap resources" });
@@ -2047,13 +2062,8 @@ export async function registerRoutes(
     res.json(enrichedPlayers.map(({ password: _pw, ...safe }) => safe));
   });
 
-  app.delete("/api/accounts/:id", async (req, res) => {
+  app.delete("/api/accounts/:id", authMiddleware, adminMiddleware, async (req: AuthRequest, res) => {
     try {
-      const { adminId } = req.body;
-      const admin = adminId ? await storage.getAccount(adminId) : null;
-      if (!admin || admin.role !== "admin") {
-        return res.status(403).json({ error: "Admin access required" });
-      }
       const { id } = req.params;
       const account = await storage.getAccount(id);
       if (!account) {
@@ -14035,7 +14045,7 @@ export async function registerRoutes(
     const account = await storage.getAccount(accountId);
     if (!account) return res.status(404).json({ error: "Account not found" });
 
-    const npcNames = ["Vex_Blackmoor", "Magnus_Ironforge", "Kira_Thornwood", "Lyra_Storm", "Aldric_Ashford", "Caelith_Brightwater"];
+    const npcNames = ["Rektangle", "IronMike", "ZeroChill", "MainCharacter", "noobslayer", "ezclap"];
     const shuffled = [accountId, ...npcNames.slice(0, 3)].sort(() => Math.random() - 0.5);
 
     const id = `tournament_practice_${Date.now()}`;

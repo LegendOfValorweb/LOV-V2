@@ -1,6 +1,6 @@
-import { storage } from "./storage";
+import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts } from "@shared/schema";
+import { accounts, leaderboardCache } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
@@ -10,14 +10,57 @@ import bcrypt from "bcryptjs";
 // Roster: the four founding rivals plus ten rivals for every playable race,
 // ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
 const FOUNDING_NPCS = [
-  { username: "Kira_Thornwood", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
-  { username: "Vex_Blackmoor",  password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
-  { username: "Magnus_Ironforge", password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
-  { username: "Lyra_Storm",     password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
+  { username: "ZeroChill",      password: "npc_zerochill_2024",      powerLevel: 1.0, race: "elf",       gender: "female" },
+  { username: "Rektangle",      password: "npc_rektangle_2024",      powerLevel: 0.7, race: "demon",     gender: "male"   },
+  { username: "IronMike",       password: "npc_ironmike_2024",       powerLevel: 0.4, race: "dwarf",     gender: "male"   },
+  { username: "MainCharacter",  password: "npc_maincharacter_2024",  powerLevel: 0.0, race: "elemental", gender: "female" },
 ];
 
-// Ten names per race. The index also decides the NPC's rank in that race's ladder.
-const RACE_NPC_NAMES: Record<string, string[]> = {
+// Ten handles per race, taken from the community name list: the mix of
+// leetspeak, lowercase tags, numbers and underscores real players use, so the
+// roster reads like a normal leaderboard. The index also decides the NPC's rank
+// in that race's ladder.
+const RACE_NPC_HANDLES: Record<string, string[]> = {
+  human:     ["noobslayer", "Favion", "xXdarkxX", "mikeyplays", "Zyrex", "tryhard_tom", "lagg", "Kaelo", "yourmomsaimbot", "Brevik"],
+  elf:       ["ezclap", "Jaxxon", "soggytoast", "Valkor", "n00bmaster69", "Teqzy", "ihateyou2", "Draven_", "Mxrcus", "potato_aim"],
+  dwarf:     ["Zenko", "camper_carl", "Vixen", "Thorne", "afk_andy", "Rylo", "bigdaddy_k", "Nexon", "gg_ez", "Kyzer"],
+  orc:       ["quickmaths", "Loxley", "sweatlord", "Dexo", "Crypt", "justhere4fun", "Mavrik", "trashcan", "Elyx", "oneshot"],
+  beastfolk: ["Blaze_", "Tobz", "lowkey", "Orvyn", "shrekt", "Zaiden", "Pwnz", "Kuro", "mrnobody", "Fenrik"],
+  mystic:    ["ratio", "Jolt", "dadgamer42", "Skyz", "Wrenn", "hotpocket", "Axil", "c4ndy", "Revan", "bigbrain"],
+  fae:       ["Nyx", "Slayr", "tilted", "Cado", "Q_Q", "Marz", "unlucky", "Vexx", "dogwater", "Ashen"],
+  elemental: ["timmy_2k", "Rook", "Zephyr_", "iBeast", "Kodiak", "smurf_alt", "Lynx", "badluckbrian", "Onyx_", "Haze"],
+  undead:    ["rektyou", "Tyro", "l1l1l", "Soren", "pingspike", "Dax", "cheeseburger", "Vlad", "noscopekid", "Kairo"],
+  demon:     ["bot_lobby", "Ember", "sadboi", "Tazz", "Hydra", "nolifer", "Jinx_", "Grimm", "Zed", "fatfinger"],
+  draconic:  ["Cyra", "lootgoblin", "Arlo", "muted", "Kratos_jr", "Vanta", "lil_sweat", "Bane_", "Neko", "tbag_king"],
+  celestial: ["Ryker", "casualdad", "Zorin", "whiff", "Hawke", "mrbeans_", "Pyro", "reportme", "Lucan", "Dusty"],
+  aquatic:   ["heal_pls", "Kez", "goblin_mode", "Stryker", "no_u", "Juno", "bronze4life", "Rhett", "Tilt", "ratkid"],
+  titan:     ["Mako", "spawnkilled", "Fynn", "yeet", "Cobalt", "Tovi", "clutchless", "Brixx", "sleepyjoe", "Quill"],
+};
+
+// Handles the previous roster generation used, index-matched to the roster
+// above, so existing NPC accounts are renamed in place (keeping their progress
+// and guild) instead of being duplicated.
+const PREVIOUS_HANDLES: Record<string, string[]> = {
+  human:     ["SilentCedric", "LadyDaria", "Garr1ck", "HelenaRage", "EdricStorm", "FreyaBlade", "IsoldeVeil", "JorahGrim", "AldricNova", "BrienneWolfe"],
+  elf:       ["AelireMoon", "CaelithVale", "ElowenFrost", "FaenorSky", "IlyanaStar", "LethariShade", "MaerwenDew", "NimrielSong", "SilvanThorn", "ThalionWind"],
+  dwarf:     ["BalgarStone", "DagnirForge", "FaldurAxe", "GrimnaGold", "HjalmarDeep", "KorganIron", "MordraAnvil", "NorgrimCrag", "ThrainEmber", "UlfgarBeard"],
+  orc:       ["GrokkaSmash", "UrzulBlood", "MograTusk", "ThrakkaRage", "GorshaMaw", "DurogSkull", "NakraFang", "VashkaWar", "ZorgaClaw", "KrugBane"],
+  beastfolk: ["FenrikHowl", "KeshraPelt", "LupanStride", "MaelisClaw", "NokkaWhisker", "RhennaDusk", "SableFur", "TaviPounce", "VarekFang", "YennaTrail"],
+  mystic:    ["ArcanusPrime", "CyraVeil", "ElidraRune", "FennickSpell", "IomarSeer", "LyssOracle", "MordainHex", "NephraMist", "OrinSigil", "SeleneStar"],
+  fae:       ["AelithBloom", "BrinnaThorn", "CressidaGlade", "PetalDew", "ElspethMoss", "FernWhisper", "GossamerWing", "HollyBriar", "IvyCharm", "JuniperSong"],
+  elemental: ["CinderStorm", "EmberWisp", "GaleForce", "GlacierSoul", "MagmaHeart", "MistralWind", "PyraFlare7", "RimeFrost", "TempestRage", "ZephyrDrift"],
+  undead:    ["AshGrave", "BoneLord", "CryptaVeil", "DreadMoor", "ErebusDark", "GraveWyn", "HollowSoul", "MortisKing", "NecraBane", "OssuaryGrim"],
+  demon:     ["AsmodeaSin", "BeltharFlame", "CrimsonPact", "DaevaWing", "FuroreRage", "GluttonMaw", "InfernaPyre", "MalgathHell", "PyreDemon", "VexisDark"],
+  draconic:  ["AshWing", "DraktharScale", "EmberClaw", "FyrenaSky", "KaelisWing", "OnyxDrake", "PyralisFlame", "SableFang", "TalonStrike", "VharosWrath"],
+  celestial: ["AureliaLight", "BrightSong", "CaelumSky", "DawnStar", "ElysiaGrace", "HaloWing", "LuminaRay", "SeraphBlade", "SolaraDawn", "ZenithStar"],
+  aquatic:   ["BrineTide", "CoralReef", "DelphineWave", "FinnickDeep", "LagoonBlue", "MarinaPearl", "NereidSong", "RiptideRush", "TideCaller", "WaveCrash"],
+  titan:     ["AtlasPeak", "BorinStone", "ColossusRise", "DuranCrag", "FerrumFist", "GraniteJaw", "HerculeaMight", "MountainHeart", "StoneWall", "ValdaForge"],
+};
+
+// Older roster names, kept only so existing NPC accounts can be renamed in
+// place on startup instead of duplicated. Gen 2 was "Firstname_Surname",
+// gen 1 was "Title_Firstname".
+const LEGACY_FIRST_NAMES: Record<string, string[]> = {
   human:     ["Aldric", "Brienne", "Cedric", "Daria", "Edric", "Freya", "Garrick", "Helena", "Isolde", "Jorah"],
   elf:       ["Aelire", "Caelith", "Elowen", "Faenor", "Ilyana", "Lethari", "Maerwen", "Nimriel", "Silvan", "Thalion"],
   dwarf:     ["Balgar", "Dagnir", "Faldur", "Grimna", "Hjalmar", "Korgan", "Mordra", "Norgrim", "Thrain", "Ulfgar"],
@@ -34,10 +77,8 @@ const RACE_NPC_NAMES: Record<string, string[]> = {
   titan:     ["Atlas", "Borin", "Colossus", "Duran", "Ferrum", "Granite", "Herculea", "Mountainheart", "Stonewall", "Valda"],
 };
 
-// Surnames per race, index-matched to the first names above. NPC handles read
-// like real player handles (`Firstname_Surname`) instead of title-prefixed
-// names, so rivals are not obviously computer-generated.
-const RACE_NPC_SURNAMES: Record<string, string[]> = {
+// Surnames per race, index-matched to the gen 2 first names above.
+const LEGACY_SURNAMES: Record<string, string[]> = {
   human:     ["Ashford", "Briarwood", "Coldwell", "Dunmore", "Everly", "Fairholt", "Greystoke", "Harrow", "Ingram", "Jarrow"],
   elf:       ["Aldergrove", "Brightwater", "Elmshore", "Fernhollow", "Greenwood", "Hawthorne", "Larkspur", "Mistvale", "Nightingale", "Willowmere"],
   dwarf:     ["Anvil", "Blackforge", "Coppervein", "Deepdelver", "Emberhaft", "Goldbeard", "Ironvale", "Stonecrag", "Tunnelborn", "Whetstone"],
@@ -54,28 +95,162 @@ const RACE_NPC_SURNAMES: Record<string, string[]> = {
   titan:     ["Anvilborn", "Boulderworth", "Cragmoor", "Deepstone", "Earthshaker", "Bedrock", "Highmoor", "Mountainwell", "Stonehelm", "Valdheim"],
 };
 
-const RACE_NPCS = Object.entries(RACE_NPC_NAMES).flatMap(([race, names]) =>
-  names.map((name, index) => ({
-    username: `${name}_${RACE_NPC_SURNAMES[race][index]}`,
-    password: `npc_${name.toLowerCase()}_2024`,
-    powerLevel: Number((0.05 + (index / (names.length - 1)) * 0.9).toFixed(2)),
+// Gen 1 title prefixes, index-matched to the gen 2 first names above.
+const LEGACY_PREFIXES = ["Adept", "Knight", "Warden", "Ranger", "Seer", "Champion", "Vanguard", "Sentinel", "Mystic", "Highlord"];
+
+const RACE_NPCS = Object.entries(RACE_NPC_HANDLES).flatMap(([race, handles]) =>
+  handles.map((handle, index) => ({
+    username: handle,
+    password: `npc_${handle.toLowerCase()}_2024`,
+    powerLevel: Number((0.05 + (index / (handles.length - 1)) * 0.9).toFixed(2)),
     race,
     gender: index % 2 === 0 ? "female" : "male",
   })),
 );
 
+// Every name an existing NPC account may still carry, paired with its current
+// handle. Used to rename old accounts in place so a roster change never leaves
+// duplicates behind (gen 1 title names first, so the founding guild master keeps
+// its account when both generations exist).
+function legacyRenamePairs(): [legacy: string, current: string][] {
+  const pairs: [string, string][] = [
+    ["Guardian_Kira", "ZeroChill"],
+    ["Shadow_Vex", "Rektangle"],
+    ["Iron_Magnus", "IronMike"],
+    ["Storm_Lyra", "MainCharacter"],
+    ["Kira_Thornwood", "ZeroChill"],
+    ["Vex_Blackmoor", "Rektangle"],
+    ["Magnus_Ironforge", "IronMike"],
+    ["Lyra_Storm", "MainCharacter"],
+    ["KiraThornwood", "ZeroChill"],
+    ["VexBlackmoor", "Rektangle"],
+    ["MagnusIronforge", "IronMike"],
+    ["LyraStorm", "MainCharacter"],
+  ];
+
+  for (const [race, handles] of Object.entries(RACE_NPC_HANDLES)) {
+    handles.forEach((handle, index) => {
+      const first = LEGACY_FIRST_NAMES[race][index];
+      pairs.push([`${LEGACY_PREFIXES[index]}_${first}`, handle]);
+      pairs.push([`${first}_${LEGACY_SURNAMES[race][index]}`, handle]);
+      pairs.push([PREVIOUS_HANDLES[race][index], handle]);
+    });
+  }
+
+  return pairs;
+}
+
 export const NPC_PLAYERS = [...FOUNDING_NPCS, ...RACE_NPCS];
 
-export const NPC_GUILD_NAME = "The Eternal Watch";
+// Rivals are spread over many small guilds (max four each) so they look like
+// independent player guilds instead of one obvious NPC block.
+export const NPC_GUILD_SIZE = 4;
+const GUILD_PREFIXES = ["Iron", "Shadow", "Crimson", "Frost", "Storm", "Obsidian"];
+const GUILD_SUFFIXES = ["Vanguard", "Covenant", "Order", "Legion", "Wardens", "Syndicate"];
+export const NPC_GUILD_NAMES = [
+  "The Eternal Watch",
+  ...GUILD_PREFIXES.flatMap(prefix => GUILD_SUFFIXES.map(suffix => `${prefix} ${suffix}`)),
+].slice(0, Math.ceil(NPC_PLAYERS.length / NPC_GUILD_SIZE));
 
 // Check if account is an NPC
 export function isNPCAccount(username: string): boolean {
   return NPC_PLAYERS.some(npc => npc.username === username);
 }
 
+// Rename NPC accounts created under an older roster to their current handles.
+async function migrateLegacyNPCNames(): Promise<void> {
+  let renamed = 0;
+
+  for (const [legacy, current] of legacyRenamePairs()) {
+    if (await storage.getAccountByUsername(current)) continue;
+    const old = await storage.getAccountByUsername(legacy);
+    if (!old) continue;
+
+    await db.update(accounts).set({ username: current }).where(eq(accounts.id, old.id));
+    evictAccountCache(old.id);
+    renamed++;
+    console.log(`[NPC] Renamed ${legacy} -> ${current}`);
+  }
+
+  // Cached leaderboards still carry the previous handles.
+  if (renamed > 0) await db.delete(leaderboardCache);
+}
+
+// Remove duplicate NPC accounts left behind by an older roster generation.
+async function removeStaleNPCDuplicates(): Promise<void> {
+  const roster = new Set(NPC_PLAYERS.map(npc => npc.username));
+  const guildMasterIds = new Set((await storage.getAllGuilds()).map(g => g.masterId));
+
+  for (const [legacy] of legacyRenamePairs()) {
+    if (roster.has(legacy)) continue;
+    const stale = await storage.getAccountByUsername(legacy);
+    if (!stale || guildMasterIds.has(stale.id)) continue;
+
+    await storage.deleteAccount(stale.id);
+    console.log(`[NPC] Removed stale NPC account: ${legacy}`);
+  }
+}
+
+// Place the roster into small rival guilds (max NPC_GUILD_SIZE each).
+async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
+  const byName = new Map((await storage.getAllGuilds()).map(g => [g.name, g]));
+  const plannedGuildIds = new Set<string>();
+  let changed = 0;
+
+  for (let i = 0; i < npcAccountIds.length; i += NPC_GUILD_SIZE) {
+    const roster = npcAccountIds.slice(i, i + NPC_GUILD_SIZE);
+    const name = NPC_GUILD_NAMES[Math.floor(i / NPC_GUILD_SIZE)];
+    if (!name || roster.length === 0) continue;
+
+    let guild = byName.get(name);
+    if (!guild) {
+      guild = await storage.createGuild({ name, masterId: roster[0] });
+      byName.set(name, guild);
+      changed++;
+      console.log(`[NPC] Created NPC guild: ${name}`);
+    }
+    plannedGuildIds.add(guild.id);
+
+    const members = new Set((await storage.getGuildMembers(guild.id)).map(m => m.accountId));
+    for (const id of roster) {
+      if (id === guild.masterId) {
+        // The master is not a member row; drop any stale membership elsewhere.
+        if (await storage.getGuildMember(id)) {
+          await storage.removeGuildMember(id);
+          changed++;
+        }
+        continue;
+      }
+      if (members.has(id)) continue;
+      // An account can only hold one guild row, so leave the old guild first.
+      await storage.removeGuildMember(id);
+      await storage.addGuildMember({ guildId: guild.id, accountId: id });
+      changed++;
+    }
+  }
+
+  // NPCs left in a guild outside the plan (e.g. the old single NPC guild) leave it.
+  const npcIds = new Set(npcAccountIds);
+  for (const guild of Array.from(byName.values())) {
+    if (plannedGuildIds.has(guild.id)) continue;
+    for (const member of await storage.getGuildMembers(guild.id)) {
+      if (npcIds.has(member.accountId)) {
+        await storage.removeGuildMember(member.accountId);
+        changed++;
+      }
+    }
+  }
+
+  // Cached leaderboards still describe the old guild layout.
+  if (changed > 0) await db.delete(leaderboardCache);
+}
+
 // Initialize NPC accounts and guild
 export async function initializeNPCAccounts() {
   console.log("[NPC] Initializing NPC player accounts...");
+
+  await migrateLegacyNPCNames();
+  await removeStaleNPCDuplicates();
   
   const npcAccountIds: string[] = [];
   
@@ -116,38 +291,14 @@ export async function initializeNPCAccounts() {
     npcAccountIds.push(account.id);
   }
   
-  // Check if NPC guild exists
-  const guilds = await storage.getAllGuilds();
-  let npcGuild = guilds.find(g => g.name === NPC_GUILD_NAME);
-  
-  if (!npcGuild && npcAccountIds.length > 0) {
-    // Create NPC guild with first NPC as master
-    npcGuild = await storage.createGuild({
-      name: NPC_GUILD_NAME,
-      masterId: npcAccountIds[0],
-    });
-    console.log(`[NPC] Created NPC guild: ${NPC_GUILD_NAME}`);
-  }
-
-  // Keep the guild roster in sync — new rivals join even when the guild already exists.
-  if (npcGuild) {
-    const members = await storage.getGuildMembers(npcGuild.id);
-    const memberIds = new Set(members.map(m => m.accountId));
-    let added = 0;
-    for (const id of npcAccountIds) {
-      if (id === npcGuild.masterId || memberIds.has(id)) continue;
-      await storage.addGuildMember({ guildId: npcGuild.id, accountId: id });
-      added++;
-    }
-    if (added > 0) console.log(`[NPC] Added ${added} NPC(s) to ${NPC_GUILD_NAME}`);
-  }
+  await syncNPCGuilds(npcAccountIds);
   
   console.log("[NPC] NPC initialization complete");
   
   // Scale NPC stats based on player stats range
   await scaleNPCStats();
   
-  return { npcAccountIds, npcGuild };
+  return { npcAccountIds };
 }
 
 // Scale NPC stats to match player power range
@@ -183,24 +334,24 @@ export async function scaleNPCStats() {
       const account = await storage.getAccountByUsername(npc.username);
       if (!account) continue;
       
-      // Calculate target power for this NPC
-      const targetPower = powerRange > 0 
-        ? minPower + (powerRange * npc.powerLevel)
-        : minPower;
+      // No rival may ever out-power the strongest real player.
+      const targetPower = Math.min(
+        maxPower,
+        powerRange > 0 ? minPower + (powerRange * npc.powerLevel) : minPower,
+      );
       
-      // Distribute power across stats (slightly varied for flavor)
-      const baseStat = Math.floor(targetPower / 5);
-      const newStats = {
-        Str: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Def: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Spd: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Int: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Luck: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Pot: 0,
-      };
+      // Spread the power evenly, then hand the leftover points out for flavor.
+      // The stat total never exceeds the target (and so never the strongest player).
+      const baseStat = Math.max(10, Math.floor(targetPower / 5));
+      const newStats = { Str: baseStat, Def: baseStat, Spd: baseStat, Int: baseStat, Luck: baseStat, Pot: 0 };
+      const statKeys = ["Str", "Def", "Spd", "Int", "Luck"] as const;
+      for (let leftover = Math.floor(targetPower) - baseStat * 5; leftover > 0; leftover--) {
+        newStats[statKeys[Math.floor(Math.random() * statKeys.length)]]++;
+      }
       
       await storage.updateAccount(account.id, { stats: newStats });
-      console.log(`[NPC] Scaled ${npc.username} to power ${targetPower} (${npc.powerLevel * 100}%)`);
+      const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
+      console.log(`[NPC] Scaled ${npc.username} to power ${total} (${npc.powerLevel * 100}%)`);
     }
     
     console.log("[NPC] NPC stats scaling complete");
@@ -224,49 +375,61 @@ export async function autoAcceptNPCChallenge(challengeId: string) {
   return true;
 }
 
-// NPC progression - called periodically to make NPCs progress through NPC tower
+// NPC progression - called periodically so rivals visibly keep playing
 export async function progressNPCAccounts() {
   for (const npc of NPC_PLAYERS) {
     const account = await storage.getAccountByUsername(npc.username);
     if (!account) continue;
     
-    // Random chance to progress (simulate playing)
-    const progressChance = Math.random();
-    if (progressChance < 0.3) { // 30% chance each tick
-      let newLevel = account.npcLevel + 1;
-      let newFloor = account.npcFloor;
-      
-      if (newLevel > 100) {
-        newLevel = 1;
-        newFloor = Math.min(newFloor + 1, 50);
-      }
-      
-      // NPCs don't progress past floor 25 to keep them beatable
-      if (newFloor <= 25) {
-        await storage.updateNpcProgress(account.id, newFloor, newLevel);
-        
-        // Small chance to gain training points
-        if (Math.random() < 0.2) {
-          await storage.updateAccount(account.id, {
-            trainingPoints: account.trainingPoints + Math.floor(Math.random() * 100) + 10,
-          });
-        }
-      }
+    // Rivals play most ticks: climb the tower, bank loot, win and lose fights.
+    if (Math.random() > 0.75) continue;
+    
+    let newLevel = account.npcLevel + 1;
+    let newFloor = account.npcFloor;
+    
+    if (newLevel > 100) {
+      newLevel = 1;
+      newFloor = Math.min(newFloor + 1, 50);
     }
+    
+    // NPCs don't progress past floor 25 to keep them beatable
+    if (newFloor > 25) continue;
+    
+    await storage.updateNpcProgress(account.id, newFloor, newLevel);
+    await storage.updateAccount(account.id, {
+      trainingPoints: account.trainingPoints + Math.floor(Math.random() * 100) + 10,
+      gold: account.gold + Math.floor(Math.random() * 500) + 50,
+      wins: account.wins + (Math.random() < 0.6 ? 1 : 0),
+      losses: account.losses + (Math.random() < 0.25 ? 1 : 0),
+    });
   }
+
+  // Cached boards would otherwise hide the rivals' activity for up to a day.
+  await db.delete(leaderboardCache);
 }
 
-// Start NPC progression loop (runs every 5 minutes)
+// Start NPC progression loop (runs every 2 minutes)
 let npcProgressionInterval: NodeJS.Timeout | null = null;
+let npcTicks = 0;
 
 export function startNPCProgressionLoop() {
   if (npcProgressionInterval) return;
   
-  npcProgressionInterval = setInterval(() => {
+  const tick = () => {
     progressNPCAccounts().catch(err => {
       console.error("[NPC] Progression error:", err);
     });
-  }, 5 * 60 * 1000); // Every 5 minutes
+    // Re-apply the power ceiling now and then so rivals never creep past the
+    // strongest real player as the ladder grows.
+    if (++npcTicks % 15 === 0) {
+      scaleNPCStats().catch(err => {
+        console.error("[NPC] Scaling error:", err);
+      });
+    }
+  };
+  
+  npcProgressionInterval = setInterval(tick, 2 * 60 * 1000); // Every 2 minutes
+  tick();
   
   console.log("[NPC] Started NPC progression loop");
 }

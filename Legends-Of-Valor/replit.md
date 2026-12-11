@@ -155,7 +155,7 @@ Legends-Of-Valor/
 ### PHASE 1: Race & Rank System
 - 14 playable races (Human, Elf, Dwarf, Orc, Beastfolk, Mystic, Fae, Elemental, Undead, Demon, Draconic, Celestial, Aquatic, Titan)
 - Male/female gender options per race (28 character variants)
-- Max 2 players per race (28 players per server)
+- Max 50 players per race (700 players per server)
 - Race-specific stat modifiers and elemental affinities
 - 15 ranks: Novice → Mythical Legend with quintillion-safe power tiers
 

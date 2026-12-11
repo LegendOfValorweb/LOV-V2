@@ -186,7 +186,7 @@ export default function Landing() {
                 Choose Your Race
               </h2>
               <p className="text-muted-foreground text-sm">
-                Each race has unique stat bonuses. Max 2 players per race.
+                Each race has unique stat bonuses. Max {raceData?.maxPlayersPerRace ?? 50} players per race.
               </p>
             </div>
 
@@ -242,7 +242,7 @@ export default function Landing() {
                                 {raceDisplayNames[race] || race}
                               </CardTitle>
                               <Badge variant={avail?.available ? "secondary" : "destructive"}>
-                                {avail?.count || 0}/{avail?.maxPlayers || 2}
+                                {avail?.count || 0}/{avail?.maxPlayers || 50}
                               </Badge>
                             </div>
                             <CardDescription className="text-xs mt-1">
