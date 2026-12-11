@@ -71,36 +71,57 @@ const rankColors: Record<string, string> = {
   Elite: "text-pink-400",
 };
 
+function emptyLeaderboard(type: string): LeaderboardResponse {
+  return {
+    type,
+    data: [],
+    refreshedAt: new Date().toISOString(),
+    nextRefresh: new Date(Date.now() + 30 * 60000).toISOString(),
+  };
+}
+
+async function readJson(res: Response): Promise<any> {
+  if (!res.ok) return null;
+  try {
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 async function fetchLeaderboardData(activeTab: string): Promise<LeaderboardResponse> {
   if (activeTab === "pet-wins") {
-    const res = await fetch("/api/leaderboard/pet-wins");
-    const data = await res.json();
-    const entries = (data.leaderboard || []).map((e: any, i: number) => ({
+    const data = await readJson(await fetch("/api/leaderboard/pet-wins"));
+    const entries = (data?.leaderboard || []).map((e: any, i: number) => ({
       accountId: e.accountId, username: e.username,
       value: e.petWins ?? e.wins ?? 0, rank: i + 1,
     }));
-    return { type: "pet-wins", data: entries, refreshedAt: new Date().toISOString(), nextRefresh: new Date(Date.now() + 30 * 60000).toISOString() };
+    return { ...emptyLeaderboard("pet-wins"), data: entries };
   }
   if (activeTab === "base-raids") {
-    const res = await fetch("/api/leaderboard/base-raids");
-    const data = await res.json();
-    const entries = (data.leaderboard || []).map((e: any, i: number) => ({
+    const data = await readJson(await fetch("/api/leaderboard/base-raids"));
+    const entries = (data?.leaderboard || []).map((e: any, i: number) => ({
       accountId: e.accountId, username: e.username,
       value: e.raidWins ?? e.wins ?? 0, rank: i + 1,
     }));
-    return { type: "base-raids", data: entries, refreshedAt: new Date().toISOString(), nextRefresh: new Date(Date.now() + 30 * 60000).toISOString() };
+    return { ...emptyLeaderboard("base-raids"), data: entries };
   }
   if (activeTab === "hell-zone") {
-    const res = await fetch("/api/hell-zone/leaderboard");
-    const data = await res.json();
-    const entries = (data.leaderboard || []).map((e: any, i: number) => ({
+    const data = await readJson(await fetch("/api/hell-zone/leaderboard"));
+    const entries = (data?.leaderboard || []).map((e: any, i: number) => ({
       accountId: e.accountId, username: e.username,
       value: e.score ?? e.kills ?? 0, rank: i + 1,
     }));
-    return { type: "hell-zone", data: entries, refreshedAt: new Date().toISOString(), nextRefresh: new Date(Date.now() + 30 * 60000).toISOString() };
+    return { ...emptyLeaderboard("hell-zone"), data: entries };
   }
-  const res = await fetch(`/api/leaderboards/${activeTab}`);
-  return res.json();
+  const data = await readJson(await fetch(`/api/leaderboards/${activeTab}`));
+  if (!data) return emptyLeaderboard(activeTab);
+  return {
+    type: data.type || activeTab,
+    data: Array.isArray(data.data) ? data.data : [],
+    refreshedAt: data.refreshedAt || new Date().toISOString(),
+    nextRefresh: data.nextRefresh || new Date(Date.now() + 30 * 60000).toISOString(),
+  };
 }
 
 export default function Leaderboard() {

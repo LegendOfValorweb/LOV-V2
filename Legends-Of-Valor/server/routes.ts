@@ -22,6 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
+import { battleGold, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
 import { db } from "./db";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
@@ -123,36 +124,26 @@ const SLEEP_TIMEOUT = 60 * 60 * 1000; // 60 minutes of inactivity to sleep the a
 // Floors 13-22 = mid-game (Champion→Ascendant, serious grinding required)
 // Floors 23-35 = late-game (Legend→Mythical Legend, dedicated long-term play)
 // Floors 36-50 = post-prestige endgame (aspirational; prestige multipliers required)
-const RANK_REQUIREMENTS = [
-  { rank: "Novice",          index: 0,  winsRequired: 0,      floorRequired: 1  },
-  { rank: "Apprentice",      index: 1,  winsRequired: 5,      floorRequired: 1  },
-  { rank: "Initiate",        index: 2,  winsRequired: 15,     floorRequired: 2  },
-  { rank: "Journeyman",      index: 3,  winsRequired: 30,     floorRequired: 3  },
-  { rank: "Adept",           index: 4,  winsRequired: 60,     floorRequired: 5  },
-  { rank: "Expert",          index: 5,  winsRequired: 120,    floorRequired: 7  },
-  { rank: "Master",          index: 6,  winsRequired: 250,    floorRequired: 9  },
-  { rank: "Grandmaster",     index: 7,  winsRequired: 500,    floorRequired: 12 },
-  { rank: "Champion",        index: 8,  winsRequired: 1000,   floorRequired: 15 },
-  { rank: "Overlord",        index: 9,  winsRequired: 2000,   floorRequired: 18 },
-  { rank: "Sovereign",       index: 10, winsRequired: 5000,   floorRequired: 22 },
-  { rank: "Ascendant",       index: 11, winsRequired: 10000,  floorRequired: 26 },
-  { rank: "Legend",          index: 12, winsRequired: 25000,  floorRequired: 29 },
-  { rank: "Mythic",          index: 13, winsRequired: 50000,  floorRequired: 32 },
-  { rank: "Mythical Legend", index: 14, winsRequired: 100000, floorRequired: 35 },
-];
+// Thresholds come from shared/balance.ts so the curve lives in one place.
+const RANK_REQUIREMENTS = playerRanks.map((rank, index) => ({
+  rank,
+  index,
+  winsRequired: RANK_WINS_REQUIRED[index] ?? 0,
+  floorRequired: RANK_FLOOR_REQUIRED[index] ?? 1,
+}));
 
 async function checkAndAutoRankUp(accountId: string, wins: number, floor: number): Promise<void> {
   try {
     const account = await storage.getAccount(accountId);
     if (!account || account.role !== "player") return;
 
-    const currentRankIndex = playerRanks.indexOf(account.rank as any) ?? 0;
+    const currentRankIndex = Math.max(0, playerRanks.indexOf(account.rank as any));
     let highestEligibleIndex = currentRankIndex;
 
-    for (const req of RANK_REQUIREMENTS) {
-      if (req.index > currentRankIndex && wins >= req.winsRequired && floor >= req.floorRequired) {
-        highestEligibleIndex = req.index;
-      }
+    // One promotion at a time: you may only step to the very next rank.
+    const nextReq = RANK_REQUIREMENTS[currentRankIndex + 1];
+    if (nextReq && wins >= nextReq.winsRequired && floor >= nextReq.floorRequired) {
+      highestEligibleIndex = nextReq.index;
     }
 
     if (highestEligibleIndex > currentRankIndex) {
@@ -1298,6 +1289,17 @@ export async function registerRoutes(
     }
   });
 
+  // Current signed-in player. Must be registered BEFORE "/api/accounts/:id",
+  // otherwise Express treats "me" as an account id and returns 404.
+  app.get("/api/accounts/me", authMiddleware, async (req: AuthRequest, res) => {
+    const account = await storage.getAccount(req.user!.id);
+    if (!account) {
+      return res.status(404).json({ error: "Account not found" });
+    }
+    const { password: _pw, ...safeAccount } = account;
+    res.json(safeAccount);
+  });
+
   app.get("/api/accounts/:id", authMiddleware, async (req: AuthRequest, res) => {
     const account = await storage.getAccount(req.params.id);
     if (!account) {
@@ -2108,6 +2110,58 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Invalid inventory item", details: error.errors });
       }
       res.status(500).json({ error: "Failed to add to inventory" });
+    }
+  });
+
+  // Server-authoritative gear purchase. The price and the item stats come from
+  // the shared catalog — the client only names the item, so gold can't be forged.
+  app.post("/api/shop/buy", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const { itemId } = z.object({ itemId: z.string().min(1) }).parse(req.body);
+      const { getItemById } = await import("@/lib/items-data");
+      const item = getItemById(itemId);
+      if (!item) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+
+      const accountId = req.user!.id;
+      const price = Math.max(0, Math.floor(item.price || 0));
+
+      // Deduct atomically: the WHERE clause guarantees the player can afford it.
+      const updated = await db.update(accounts)
+        .set({ gold: sql`${accounts.gold} - ${price}` })
+        .where(and(eq(accounts.id, accountId), gte(accounts.gold, price)))
+        .returning({ gold: accounts.gold });
+
+      if (updated.length === 0) {
+        return res.status(400).json({ error: "Not enough gold" });
+      }
+
+      let inventoryItem;
+      try {
+        inventoryItem = await storage.addToInventory({
+          accountId,
+          itemId: item.id!,
+          stats: (item.stats || {}) as any,
+          purchasedAt: new Date(),
+        } as any);
+      } catch (insertError) {
+        // Refund if the item could not be stored.
+        await db.update(accounts)
+          .set({ gold: sql`${accounts.gold} + ${price}` })
+          .where(eq(accounts.id, accountId));
+        throw insertError;
+      }
+
+      recordPurchase(item.id!);
+      evictAccountCache(accountId);
+      res.status(201).json({ item: inventoryItem, gold: updated[0].gold });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid purchase request", details: error.errors });
+      }
+      console.error("Shop purchase error:", error);
+      res.status(500).json({ error: "Failed to purchase item" });
     }
   });
 
@@ -4450,8 +4504,11 @@ export async function registerRoutes(
       if (won) {
         // Calculate rewards based on global level
         // Gold scales with rank (higher ranks earn more per floor) + level × 50 base
+        // Gold follows the shared balance curve, then rank and prestige bonuses.
+        const { getCumulativePrestigeBonus } = await import("@shared/prestige-data");
+        const prestigeGoldBonus = getCumulativePrestigeBonus(account.prestigeLevel || 0).goldBonus;
         rewards = {
-          gold: scaleGoldReward(globalLevel * 50, account.rank),
+          gold: Math.round(scaleGoldReward(battleGold(globalLevel), account.rank) * (1 + prestigeGoldBonus / 100)),
           trainingPoints: globalLevel * 10,
           soulShards: globalLevel * 2,
           petExp: globalLevel * 100,
@@ -4953,15 +5010,113 @@ export async function registerRoutes(
             raidsDefended: entry.raidsDefended,
             rank: idx + 1,
           }));
+      // ── Types the Leaderboards page asks for ──────────────────────────────
+      case "pvp": {
+        const rows = await db.select({
+          accountId: leaderboardEntries.accountId,
+          score: leaderboardEntries.score,
+          username: accounts.username,
+        }).from(leaderboardEntries)
+          .leftJoin(accounts, eq(leaderboardEntries.accountId, accounts.id))
+          .where(eq(leaderboardEntries.type, "pvp"))
+          .orderBy(sql`${leaderboardEntries.score} DESC`)
+          .limit(50);
+        if (rows.length > 0) {
+          return rows.map((r, idx) => ({
+            accountId: r.accountId,
+            username: r.username,
+            value: r.score,
+            rank: idx + 1,
+          }));
+        }
+        // No Elo recorded yet — show battle wins as the standing.
+        return players
+          .sort((a, b) => (b.wins || 0) - (a.wins || 0))
+          .slice(0, 50)
+          .map((acc, idx) => ({ accountId: acc.id, username: acc.username, value: acc.wins || 0, rank: idx + 1 }));
+      }
+      case "guild": {
+        const allGuilds = await storage.getAllGuilds();
+        return allGuilds
+          .sort((a, b) => ((b as any).experience || 0) - ((a as any).experience || 0))
+          .slice(0, 50)
+          .map((guild, idx) => ({
+            guildId: guild.id,
+            guildName: guild.name,
+            value: (guild as any).experience || 0,
+            rank: idx + 1,
+          }));
+      }
+      case "tower":
+        return players
+          .sort((a, b) => {
+            const aGlobal = ((a.npcFloor || 1) - 1) * 100 + (a.npcLevel || 1);
+            const bGlobal = ((b.npcFloor || 1) - 1) * 100 + (b.npcLevel || 1);
+            return bGlobal - aGlobal;
+          })
+          .slice(0, 50)
+          .map((acc, idx) => ({
+            accountId: acc.id,
+            username: acc.username,
+            value: `${acc.npcFloor || 1} · Lv ${acc.npcLevel || 1}`,
+            npcFloor: acc.npcFloor || 1,
+            npcLevel: acc.npcLevel || 1,
+            rank: idx + 1,
+          }));
+      case "gathering": {
+        const rows = await db.select({
+          accountId: inventoryItems.accountId,
+          count: sql<number>`count(*)::int`,
+        }).from(inventoryItems).groupBy(inventoryItems.accountId);
+        const nameById = new Map(players.map(p => [p.id, p.username]));
+        return rows
+          .filter(r => nameById.has(r.accountId))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 50)
+          .map((r, idx) => ({
+            accountId: r.accountId,
+            username: nameById.get(r.accountId),
+            value: r.count,
+            rank: idx + 1,
+          }));
+      }
+      case "seasonal": {
+        const rows = await db.select({
+          accountId: leaderboardEntries.accountId,
+          score: leaderboardEntries.score,
+          username: accounts.username,
+        }).from(leaderboardEntries)
+          .leftJoin(accounts, eq(leaderboardEntries.accountId, accounts.id))
+          .where(eq(leaderboardEntries.type, "seasonal"))
+          .orderBy(sql`${leaderboardEntries.score} DESC`)
+          .limit(50);
+        if (rows.length > 0) {
+          return rows.map((r, idx) => ({
+            accountId: r.accountId,
+            username: r.username,
+            value: r.score,
+            rank: idx + 1,
+          }));
+        }
+        return players
+          .sort((a, b) => (b.wins || 0) - (a.wins || 0))
+          .slice(0, 50)
+          .map((acc, idx) => ({ accountId: acc.id, username: acc.username, value: acc.wins || 0, rank: idx + 1 }));
+      }
       default:
         return [];
     }
   };
 
+  const LEADERBOARD_TYPES = [
+    "wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids",
+    "pvp", "guild", "tower", "gathering", "seasonal",
+  ];
+
   app.get("/api/leaderboards/:type", async (req, res) => {
     try {
       const type = req.params.type;
-      if (!["wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids"].includes(type)) {
+      if (!LEADERBOARD_TYPES.includes(type)) {
         return res.status(400).json({ error: "Invalid leaderboard type" });
       }
 
@@ -4997,7 +5152,7 @@ export async function registerRoutes(
   app.post("/api/admin/leaderboards/:type/refresh", async (req, res) => {
     try {
       const type = req.params.type;
-      if (!["wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids"].includes(type)) {
+      if (!LEADERBOARD_TYPES.includes(type)) {
         return res.status(400).json({ error: "Invalid leaderboard type" });
       }
 
