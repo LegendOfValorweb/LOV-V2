@@ -150,11 +150,6 @@ export default function TutorialOverlay({ onComplete }: TutorialOverlayProps) {
         await apiRequest("POST", `/api/ai/tutorial/${account.id}/complete`, {});
         queryClient.invalidateQueries({ queryKey: ["/api/ai/storyline", account.id] });
         queryClient.invalidateQueries({ queryKey: ["/api/ai/story-act", account.id] });
-        // Trigger AI story start with a concrete first directive
-        apiRequest("POST", "/api/ai/chat", {
-          accountId: account.id,
-          message: "I have just arrived in Valor as a brand new adventurer. What is the single most important thing I should do right now to get started? Give me one clear, concrete action.",
-        }).catch(() => {});
       }
     } catch (e) {
     } finally {

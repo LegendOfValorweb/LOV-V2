@@ -8,7 +8,7 @@ const apiKey = (process.env.GOOGLE_API_KEY || "").trim();
 const genAI = apiKey ? new GoogleGenerativeAI(apiKey) : null;
 
 // Gemini 1.5 Flash has been retired — keep the model overridable per deployment.
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 
 // The Story Guide still answers questions when no AI key is configured.
 function isAIConfigured(): boolean {
@@ -511,7 +511,7 @@ ${personality}
     }
 
     if (isRateLimited(accountId)) {
-      const fallback = getFallbackResponse(account.username);
+      const fallback = getOfflineGuideResponse(account, playerMessage);
       const newHistory = [
         ...conversationHistory,
         { role: "user" as const, content: playerMessage },
