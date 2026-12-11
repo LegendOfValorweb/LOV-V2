@@ -1,6 +1,6 @@
-import { storage } from "./storage";
+import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts } from "@shared/schema";
+import { accounts, leaderboardCache } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
@@ -10,14 +10,36 @@ import bcrypt from "bcryptjs";
 // Roster: the four founding rivals plus ten rivals for every playable race,
 // ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
 const FOUNDING_NPCS = [
-  { username: "Kira_Thornwood", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
-  { username: "Vex_Blackmoor",  password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
-  { username: "Magnus_Ironforge", password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
-  { username: "Lyra_Storm",     password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
+  { username: "KiraThornwood", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
+  { username: "VexBlackmoor",  password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
+  { username: "MagnusIronforge", password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
+  { username: "LyraStorm",     password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
 ];
 
-// Ten names per race. The index also decides the NPC's rank in that race's ladder.
-const RACE_NPC_NAMES: Record<string, string[]> = {
+// Ten gamer-style handles per race — no underscores, so rivals read like real
+// players instead of labelled NPCs. The index also decides the NPC's rank in
+// that race's ladder.
+const RACE_NPC_HANDLES: Record<string, string[]> = {
+  human:     ["SilentCedric", "LadyDaria", "Garr1ck", "HelenaRage", "EdricStorm", "FreyaBlade", "IsoldeVeil", "JorahGrim", "AldricNova", "BrienneWolfe"],
+  elf:       ["AelireMoon", "CaelithVale", "ElowenFrost", "FaenorSky", "IlyanaStar", "LethariShade", "MaerwenDew", "NimrielSong", "SilvanThorn", "ThalionWind"],
+  dwarf:     ["BalgarStone", "DagnirForge", "FaldurAxe", "GrimnaGold", "HjalmarDeep", "KorganIron", "MordraAnvil", "NorgrimCrag", "ThrainEmber", "UlfgarBeard"],
+  orc:       ["GrokkaSmash", "UrzulBlood", "MograTusk", "ThrakkaRage", "GorshaMaw", "DurogSkull", "NakraFang", "VashkaWar", "ZorgaClaw", "KrugBane"],
+  beastfolk: ["FenrikHowl", "KeshraPelt", "LupanStride", "MaelisClaw", "NokkaWhisker", "RhennaDusk", "SableFur", "TaviPounce", "VarekFang", "YennaTrail"],
+  mystic:    ["ArcanusPrime", "CyraVeil", "ElidraRune", "FennickSpell", "IomarSeer", "LyssOracle", "MordainHex", "NephraMist", "OrinSigil", "SeleneStar"],
+  fae:       ["AelithBloom", "BrinnaThorn", "CressidaGlade", "PetalDew", "ElspethMoss", "FernWhisper", "GossamerWing", "HollyBriar", "IvyCharm", "JuniperSong"],
+  elemental: ["CinderStorm", "EmberWisp", "GaleForce", "GlacierSoul", "MagmaHeart", "MistralWind", "PyraFlare7", "RimeFrost", "TempestRage", "ZephyrDrift"],
+  undead:    ["AshGrave", "BoneLord", "CryptaVeil", "DreadMoor", "ErebusDark", "GraveWyn", "HollowSoul", "MortisKing", "NecraBane", "OssuaryGrim"],
+  demon:     ["AsmodeaSin", "BeltharFlame", "CrimsonPact", "DaevaWing", "FuroreRage", "GluttonMaw", "InfernaPyre", "MalgathHell", "PyreDemon", "VexisDark"],
+  draconic:  ["AshWing", "DraktharScale", "EmberClaw", "FyrenaSky", "KaelisWing", "OnyxDrake", "PyralisFlame", "SableFang", "TalonStrike", "VharosWrath"],
+  celestial: ["AureliaLight", "BrightSong", "CaelumSky", "DawnStar", "ElysiaGrace", "HaloWing", "LuminaRay", "SeraphBlade", "SolaraDawn", "ZenithStar"],
+  aquatic:   ["BrineTide", "CoralReef", "DelphineWave", "FinnickDeep", "LagoonBlue", "MarinaPearl", "NereidSong", "RiptideRush", "TideCaller", "WaveCrash"],
+  titan:     ["AtlasPeak", "BorinStone", "ColossusRise", "DuranCrag", "FerrumFist", "GraniteJaw", "HerculeaMight", "MountainHeart", "StoneWall", "ValdaForge"],
+};
+
+// Older roster names, kept only so existing NPC accounts can be renamed in
+// place on startup instead of duplicated. Gen 2 was "Firstname_Surname",
+// gen 1 was "Title_Firstname".
+const LEGACY_FIRST_NAMES: Record<string, string[]> = {
   human:     ["Aldric", "Brienne", "Cedric", "Daria", "Edric", "Freya", "Garrick", "Helena", "Isolde", "Jorah"],
   elf:       ["Aelire", "Caelith", "Elowen", "Faenor", "Ilyana", "Lethari", "Maerwen", "Nimriel", "Silvan", "Thalion"],
   dwarf:     ["Balgar", "Dagnir", "Faldur", "Grimna", "Hjalmar", "Korgan", "Mordra", "Norgrim", "Thrain", "Ulfgar"],
@@ -34,10 +56,8 @@ const RACE_NPC_NAMES: Record<string, string[]> = {
   titan:     ["Atlas", "Borin", "Colossus", "Duran", "Ferrum", "Granite", "Herculea", "Mountainheart", "Stonewall", "Valda"],
 };
 
-// Surnames per race, index-matched to the first names above. NPC handles read
-// like real player handles (`Firstname_Surname`) instead of title-prefixed
-// names, so rivals are not obviously computer-generated.
-const RACE_NPC_SURNAMES: Record<string, string[]> = {
+// Surnames per race, index-matched to the gen 2 first names above.
+const LEGACY_SURNAMES: Record<string, string[]> = {
   human:     ["Ashford", "Briarwood", "Coldwell", "Dunmore", "Everly", "Fairholt", "Greystoke", "Harrow", "Ingram", "Jarrow"],
   elf:       ["Aldergrove", "Brightwater", "Elmshore", "Fernhollow", "Greenwood", "Hawthorne", "Larkspur", "Mistvale", "Nightingale", "Willowmere"],
   dwarf:     ["Anvil", "Blackforge", "Coppervein", "Deepdelver", "Emberhaft", "Goldbeard", "Ironvale", "Stonecrag", "Tunnelborn", "Whetstone"],
@@ -54,15 +74,45 @@ const RACE_NPC_SURNAMES: Record<string, string[]> = {
   titan:     ["Anvilborn", "Boulderworth", "Cragmoor", "Deepstone", "Earthshaker", "Bedrock", "Highmoor", "Mountainwell", "Stonehelm", "Valdheim"],
 };
 
-const RACE_NPCS = Object.entries(RACE_NPC_NAMES).flatMap(([race, names]) =>
-  names.map((name, index) => ({
-    username: `${name}_${RACE_NPC_SURNAMES[race][index]}`,
-    password: `npc_${name.toLowerCase()}_2024`,
-    powerLevel: Number((0.05 + (index / (names.length - 1)) * 0.9).toFixed(2)),
+// Gen 1 title prefixes, index-matched to the gen 2 first names above.
+const LEGACY_PREFIXES = ["Adept", "Knight", "Warden", "Ranger", "Seer", "Champion", "Vanguard", "Sentinel", "Mystic", "Highlord"];
+
+const RACE_NPCS = Object.entries(RACE_NPC_HANDLES).flatMap(([race, handles]) =>
+  handles.map((handle, index) => ({
+    username: handle,
+    password: `npc_${handle.toLowerCase()}_2024`,
+    powerLevel: Number((0.05 + (index / (handles.length - 1)) * 0.9).toFixed(2)),
     race,
     gender: index % 2 === 0 ? "female" : "male",
   })),
 );
+
+// Every name an existing NPC account may still carry, paired with its current
+// handle. Used to rename old accounts in place so a roster change never leaves
+// duplicates behind (gen 1 title names first, so the founding guild master keeps
+// its account when both generations exist).
+function legacyRenamePairs(): [legacy: string, current: string][] {
+  const pairs: [string, string][] = [
+    ["Guardian_Kira", "KiraThornwood"],
+    ["Shadow_Vex", "VexBlackmoor"],
+    ["Iron_Magnus", "MagnusIronforge"],
+    ["Storm_Lyra", "LyraStorm"],
+    ["Kira_Thornwood", "KiraThornwood"],
+    ["Vex_Blackmoor", "VexBlackmoor"],
+    ["Magnus_Ironforge", "MagnusIronforge"],
+    ["Lyra_Storm", "LyraStorm"],
+  ];
+
+  for (const [race, handles] of Object.entries(RACE_NPC_HANDLES)) {
+    handles.forEach((handle, index) => {
+      const first = LEGACY_FIRST_NAMES[race][index];
+      pairs.push([`${LEGACY_PREFIXES[index]}_${first}`, handle]);
+      pairs.push([`${first}_${LEGACY_SURNAMES[race][index]}`, handle]);
+    });
+  }
+
+  return pairs;
+}
 
 export const NPC_PLAYERS = [...FOUNDING_NPCS, ...RACE_NPCS];
 
@@ -73,9 +123,46 @@ export function isNPCAccount(username: string): boolean {
   return NPC_PLAYERS.some(npc => npc.username === username);
 }
 
+// Rename NPC accounts created under an older roster to their current handles.
+async function migrateLegacyNPCNames(): Promise<void> {
+  let renamed = 0;
+
+  for (const [legacy, current] of legacyRenamePairs()) {
+    if (await storage.getAccountByUsername(current)) continue;
+    const old = await storage.getAccountByUsername(legacy);
+    if (!old) continue;
+
+    await db.update(accounts).set({ username: current }).where(eq(accounts.id, old.id));
+    evictAccountCache(old.id);
+    renamed++;
+    console.log(`[NPC] Renamed ${legacy} -> ${current}`);
+  }
+
+  // Cached leaderboards still carry the previous handles.
+  if (renamed > 0) await db.delete(leaderboardCache);
+}
+
+// Remove duplicate NPC accounts left behind by an older roster generation.
+async function removeStaleNPCDuplicates(): Promise<void> {
+  const roster = new Set(NPC_PLAYERS.map(npc => npc.username));
+  const guildMasterIds = new Set((await storage.getAllGuilds()).map(g => g.masterId));
+
+  for (const [legacy] of legacyRenamePairs()) {
+    if (roster.has(legacy)) continue;
+    const stale = await storage.getAccountByUsername(legacy);
+    if (!stale || guildMasterIds.has(stale.id)) continue;
+
+    await storage.deleteAccount(stale.id);
+    console.log(`[NPC] Removed stale NPC account: ${legacy}`);
+  }
+}
+
 // Initialize NPC accounts and guild
 export async function initializeNPCAccounts() {
   console.log("[NPC] Initializing NPC player accounts...");
+
+  await migrateLegacyNPCNames();
+  await removeStaleNPCDuplicates();
   
   const npcAccountIds: string[] = [];
   
