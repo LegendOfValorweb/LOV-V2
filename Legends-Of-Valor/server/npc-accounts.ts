@@ -10,10 +10,10 @@ import bcrypt from "bcryptjs";
 // Roster: the four founding rivals plus ten rivals for every playable race,
 // ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
 const FOUNDING_NPCS = [
-  { username: "Guardian_Kira", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
-  { username: "Shadow_Vex",    password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
-  { username: "Iron_Magnus",   password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
-  { username: "Storm_Lyra",    password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
+  { username: "Kira_Thornwood", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
+  { username: "Vex_Blackmoor",  password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
+  { username: "Magnus_Ironforge", password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
+  { username: "Lyra_Storm",     password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
 ];
 
 // Ten names per race. The index also decides the NPC's rank in that race's ladder.
@@ -34,11 +34,29 @@ const RACE_NPC_NAMES: Record<string, string[]> = {
   titan:     ["Atlas", "Borin", "Colossus", "Duran", "Ferrum", "Granite", "Herculea", "Mountainheart", "Stonewall", "Valda"],
 };
 
-const RACE_NPC_PREFIXES = ["Adept", "Knight", "Warden", "Ranger", "Seer", "Champion", "Vanguard", "Sentinel", "Mystic", "Highlord"];
+// Surnames per race, index-matched to the first names above. NPC handles read
+// like real player handles (`Firstname_Surname`) instead of title-prefixed
+// names, so rivals are not obviously computer-generated.
+const RACE_NPC_SURNAMES: Record<string, string[]> = {
+  human:     ["Ashford", "Briarwood", "Coldwell", "Dunmore", "Everly", "Fairholt", "Greystoke", "Harrow", "Ingram", "Jarrow"],
+  elf:       ["Aldergrove", "Brightwater", "Elmshore", "Fernhollow", "Greenwood", "Hawthorne", "Larkspur", "Mistvale", "Nightingale", "Willowmere"],
+  dwarf:     ["Anvil", "Blackforge", "Coppervein", "Deepdelver", "Emberhaft", "Goldbeard", "Ironvale", "Stonecrag", "Tunnelborn", "Whetstone"],
+  orc:       ["Bearfang", "Bloodmane", "Cragjaw", "Duskhowl", "Grimtooth", "Ironhide", "Mudclaw", "Rageborn", "Scarback", "Wolfmaw"],
+  beastfolk: ["Ashpelt", "Briarclaw", "Duskfur", "Embercoat", "Fawnley", "Greywhisker", "Hollander", "Kestrel", "Lynxford", "Mossback"],
+  mystic:    ["Astralis", "Cinderwell", "Dreamweaver", "Evenstar", "Farsight", "Glimmerdale", "Hightower", "Moonvale", "Nightbloom", "Starling"],
+  fae:       ["Bramblewood", "Cloverfield", "Dewhurst", "Elmsong", "Fernbrook", "Glimmerwood", "Honeymead", "Ivywood", "Juniper", "Larksong"],
+  elemental: ["Ashfall", "Brightflame", "Cinderbrook", "Emberwind", "Frostvale", "Galewood", "Hailstone", "Mistral", "Stormhold", "Zephyrine"],
+  undead:    ["Ashvale", "Bonemill", "Cryptwood", "Duskbane", "Ebonvale", "Graveholm", "Hollowell", "Mortlake", "Nightshade", "Tombstone"],
+  demon:     ["Blackflame", "Cinderburn", "Darkhollow", "Emberwraith", "Fangborne", "Grimsbane", "Hellmoor", "Malvo", "Pyrebrand", "Vexley"],
+  draconic:  ["Cinderpeak", "Drakemoor", "Coalridge", "Fyrelight", "Goldscale", "Ironwing", "Onyxvale", "Pyrewing", "Scaleworth", "Talonmoor"],
+  celestial: ["Aurelian", "Songworth", "Cloudmere", "Dawnrise", "Elysian", "Goldenhalo", "Lightmere", "Moonrise", "Solworth", "Starfall"],
+  aquatic:   ["Baywater", "Coralreef", "Deepwater", "Ebbtide", "Finnmark", "Harborlight", "Lagoona", "Mariner", "Reefwind", "Tidewell"],
+  titan:     ["Anvilborn", "Boulderworth", "Cragmoor", "Deepstone", "Earthshaker", "Bedrock", "Highmoor", "Mountainwell", "Stonehelm", "Valdheim"],
+};
 
 const RACE_NPCS = Object.entries(RACE_NPC_NAMES).flatMap(([race, names]) =>
   names.map((name, index) => ({
-    username: `${RACE_NPC_PREFIXES[index]}_${name}`,
+    username: `${name}_${RACE_NPC_SURNAMES[race][index]}`,
     password: `npc_${name.toLowerCase()}_2024`,
     powerLevel: Number((0.05 + (index / (names.length - 1)) * 0.9).toFixed(2)),
     race,

@@ -14035,7 +14035,7 @@ export async function registerRoutes(
     const account = await storage.getAccount(accountId);
     if (!account) return res.status(404).json({ error: "Account not found" });
 
-    const npcNames = ["Shadow_Vex", "Iron_Magnus", "Guardian_Kira", "Storm_Lyra", "Frost_Blade", "Ember_Knight"];
+    const npcNames = ["Vex_Blackmoor", "Magnus_Ironforge", "Kira_Thornwood", "Lyra_Storm", "Aldric_Ashford", "Caelith_Brightwater"];
     const shuffled = [accountId, ...npcNames.slice(0, 3)].sort(() => Math.random() - 0.5);
 
     const id = `tournament_practice_${Date.now()}`;
