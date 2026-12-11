@@ -9,6 +9,7 @@ import { AudioProvider } from "@/lib/audio-context";
 import AudioPlayer from "@/components/audio-player";
 import FloatingAIButton from "@/components/floating-ai-button";
 import { GameHUD } from "@/components/game-hud";
+import TutorialGate from "@/components/tutorial-gate";
 import Landing from "@/pages/landing";
 import Shop from "@/pages/shop";
 import Inventory from "@/pages/inventory";
@@ -123,6 +124,7 @@ function App() {
           <GameProvider>
             <AudioProvider>
               <MobileLandscapePrompt />
+              <TutorialGate />
               <GameViewport>
                 <ErrorBoundary>
                   <AppLoadingWrapper>

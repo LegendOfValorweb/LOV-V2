@@ -528,7 +528,7 @@ function FeatureCard({
   return (
     <div className="flex flex-col items-center text-center p-4 rounded-lg bg-card/50 border border-border w-40">
       <div className="p-2 rounded-md bg-secondary/50 mb-2">{icon}</div>
-      <h3 className="font-serif font-semibold text-sm mb-1">{title}</h3>
+      <h3 className="font-serif font-semibold text-sm mb-1 text-foreground">{title}</h3>
       <p className="text-xs text-muted-foreground">{description}</p>
     </div>
   );

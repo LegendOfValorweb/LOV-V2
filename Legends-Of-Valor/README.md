@@ -108,11 +108,8 @@ npm run build
 NODE_ENV=production DATABASE_URL=... JWT_SECRET=... npm start
 ```
 
-If you also want the backend to serve the frontend (single-server mode), set:
-
-```bash
-SERVE_STATIC=true npm start
-```
+`npm run build` builds both the API (`dist/index.cjs`) and the SPA (`dist/public`), and
+`npm start` serves both from one server — the whole game on a single URL.
 
 ---
 
@@ -122,45 +119,23 @@ SERVE_STATIC=true npm start
 |----------|----------|-------------|
 | `DATABASE_URL` | Yes | PostgreSQL connection string |
 | `JWT_SECRET` | Yes | Long random secret for signing JWTs |
-| `FRONTEND_URL` | Prod only | Exact origin of the deployed frontend — used for CORS (e.g. `https://your-app.vercel.app`) |
+| `FRONTEND_URL` | No | Exact origin allowed by CORS — only needed when the API is called from a different origin than the app itself |
 | `GOOGLE_API_KEY` | Yes | Google Generative AI key for the AI Game Master |
 | `PORT` | No | Server port (default: `5000`) |
 | `NODE_ENV` | No | `development` or `production` (default: `development`) |
-| `SERVE_STATIC` | No | Set to `"true"` to serve frontend from `dist/public` (single-server mode) |
-
-**Frontend** (set in Vercel / your host):
-
-| Variable | Description |
-|----------|-------------|
-| `VITE_API_URL` | Full backend URL when frontend and backend are on different origins (e.g. `https://your-backend.onrender.com`). Leave blank when using Vercel API proxy rewrites. |
+| `DATABASE_SSL` | No | `true`/`false` override for database SSL detection |
 
 ---
 
-## Deploying to Vercel + Render (Recommended)
+## Deploying to Railway
 
-The recommended split is **Vercel** for the frontend and **Render** (or Railway) for the backend.
+The whole game runs as one Node service — API and SPA on the same origin.
 
 See **[DEPLOYMENT.md](./DEPLOYMENT.md)** for the full step-by-step guide.
-
-### Quick summary
-
-1. Deploy the backend on Render or Railway first.
-2. Note the public backend URL (e.g. `https://legends-of-valor-backend.onrender.com`).
-3. Update `vercel.json` — replace `YOUR_RENDER_SERVICE` with your actual Render subdomain.
-4. Deploy the frontend on Vercel.
-5. In the Render/Railway dashboard, set `FRONTEND_URL` to your Vercel URL.
-
----
-
-## Deploying to Railway (Backend Only)
-
-`railway.json` and `nixpacks.toml` are already configured.
 
 ```bash
 # Install the Railway CLI
 npm i -g @railway/cli
-
-# Login and link project
 railway login
 railway link
 
@@ -168,17 +143,7 @@ railway link
 railway up
 ```
 
-Set environment variables in the Railway dashboard under **Variables**.
-
----
-
-## Deploying to Render (Backend Only)
-
-`render.yaml` is already configured. In the Render dashboard:
-
-1. Click **New → Blueprint** and point to this repository.
-2. Render auto-detects `render.yaml` and creates the `legends-of-valor-backend` service.
-3. Set `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, and `GOOGLE_API_KEY` in the **Environment** tab.
+`railway.json` and `nixpacks.toml` are already configured: build `npm run build`, start `npm run start`, health check `/api/health`. Add a PostgreSQL database, set `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_API_KEY` and `NODE_ENV=production`, then run `npm run db:push` once.
 
 ---
 

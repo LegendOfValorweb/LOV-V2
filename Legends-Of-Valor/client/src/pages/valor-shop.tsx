@@ -1,318 +1,221 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
 import { useGame } from "@/lib/game-context";
+import { API_BASE_URL, getAuthHeaders } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
-import { 
-  Sparkles, 
-  Gift, 
-  Crown, 
-  Gem, 
-  Star, 
-  Zap, 
-  Shield, 
-  Sword, 
-  ArrowLeft,
-  Check,
-  Clock,
-  TrendingUp,
-  Package,
-  Coins
+import {
+  Sparkles, Gift, Crown, Star, Sword, ArrowLeft, Check,
+  Package, Coins, Fish, Hammer, Users, Swords, Heart,
 } from "lucide-react";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  VALOR_PACK_CATEGORIES, valorPackTier, valorPackTierLabel, valorUsdLabel,
+  type ValorPack, type ValorPackCategory,
+} from "@shared/valor-shop";
 
-interface ValorBundle {
-  id: string;
-  name: string;
-  price: number;
-  originalPrice?: number;
-  description: string;
+interface ShopPack extends ValorPack {
   contents: string[];
-  icon: React.ReactNode;
-  tier: "starter" | "popular" | "premium" | "ultimate" | "legendary";
-  featured?: boolean;
-  limitedTime?: boolean;
-  bestValue?: boolean;
 }
 
-const VALOR_BUNDLES: ValorBundle[] = [
-  {
-    id: "tiny-adventurer",
-    name: "Tiny Adventurer",
-    price: 0.99,
-    description: "Perfect for new heroes just starting their journey",
-    contents: ["500 Gold", "1 Training Point", "5 Beak Coins"],
-    icon: <Gift className="w-6 h-6" />,
-    tier: "starter"
-  },
-  {
-    id: "gold-tp-stack",
-    name: "Gold & TP Stack",
-    price: 2.99,
-    description: "A balanced boost for growing warriors",
-    contents: ["2,500 Gold", "5 Training Points", "20 Beak Coins", "1 Soul Gin"],
-    icon: <Coins className="w-6 h-6" />,
-    tier: "starter"
-  },
-  {
-    id: "adventurers-starter",
-    name: "Adventurer's Starter",
-    price: 4.99,
-    description: "Everything you need to accelerate your progress",
-    contents: ["5,000 Gold", "10 Training Points", "50 Beak Coins", "3 Soul Gins", "1 Random Pet Egg"],
-    icon: <Package className="w-6 h-6" />,
-    tier: "popular",
-    featured: true
-  },
-  {
-    id: "warriors-arsenal",
-    name: "Warrior's Arsenal",
-    price: 7.99,
-    description: "Gear up with powerful equipment bonuses",
-    contents: ["8,000 Gold", "15 Training Points", "100 Beak Coins", "5 Soul Gins", "1 Super Rare Item Box"],
-    icon: <Sword className="w-6 h-6" />,
-    tier: "popular"
-  },
-  {
-    id: "champions-loot",
-    name: "Champion's Loot",
-    price: 9.99,
-    originalPrice: 14.99,
-    description: "The champion's choice for serious adventurers",
-    contents: ["15,000 Gold", "25 Training Points", "200 Beak Coins", "10 Soul Gins", "2 Super Rare Item Boxes", "500 Valor Tokens"],
-    icon: <Star className="w-6 h-6" />,
-    tier: "popular",
-    bestValue: true
-  },
-  {
-    id: "elite-guardian",
-    name: "Elite Guardian",
-    price: 14.99,
-    description: "For those who protect their realm with honor",
-    contents: ["25,000 Gold", "40 Training Points", "350 Beak Coins", "15 Soul Gins", "1 X-Tier Item Box", "1,000 Valor Tokens"],
-    icon: <Shield className="w-6 h-6" />,
-    tier: "premium"
-  },
-  {
-    id: "legends-treasure",
-    name: "Legend's Treasure",
-    price: 19.99,
-    originalPrice: 29.99,
-    description: "Treasures worthy of the greatest legends",
-    contents: ["50,000 Gold", "75 Training Points", "500 Beak Coins", "25 Soul Gins", "2 X-Tier Item Boxes", "1 Legendary Pet Egg", "2,500 Valor Tokens"],
-    icon: <Gem className="w-6 h-6" />,
-    tier: "premium"
-  },
-  {
-    id: "mythic-hoard",
-    name: "Mythic Hoard",
-    price: 29.99,
-    description: "A hoard of mythical proportions",
-    contents: ["100,000 Gold", "100 Training Points", "750 Beak Coins", "40 Soul Gins", "3 X-Tier Item Boxes", "1 Divine Pet Egg", "5,000 Valor Tokens"],
-    icon: <Zap className="w-6 h-6" />,
-    tier: "premium",
-    limitedTime: true
-  },
-  {
-    id: "valor-hero",
-    name: "Valor Hero Bundle",
-    price: 49.99,
-    originalPrice: 79.99,
-    description: "Become the hero your realm deserves",
-    contents: ["250,000 Gold", "200 Training Points", "1,500 Beak Coins", "75 Soul Gins", "5 X-Tier Item Boxes", "1 UMR Item Box", "2 Divine Pet Eggs", "10,000 Valor Tokens", "Exclusive Hero Title"],
-    icon: <Crown className="w-6 h-6" />,
-    tier: "legendary",
-    featured: true
-  },
-  {
-    id: "conquerors-legacy",
-    name: "Conqueror's Legacy",
-    price: 99.99,
-    originalPrice: 149.99,
-    description: "The ultimate package for true conquerors",
-    contents: ["1,000,000 Gold", "500 Training Points", "5,000 Beak Coins", "200 Soul Gins", "10 X-Tier Item Boxes", "3 UMR Item Boxes", "1 SSUMR Item Box", "5 Divine Pet Eggs", "50,000 Valor Tokens", "Exclusive Conqueror Title", "Unique Skin Unlock", "VIP Status (30 days)"],
-    icon: <Sparkles className="w-6 h-6" />,
-    tier: "ultimate",
-    bestValue: true
-  },
-  {
-    id: "season-pass",
-    name: "Season Battle Pass",
-    price: 12.99,
-    description: "Unlock exclusive rewards throughout the season",
-    contents: ["50 Season Levels", "Exclusive Season Skin", "Weekly Bonus Chests", "Double XP Weekends", "3,000 Valor Tokens"],
-    icon: <TrendingUp className="w-6 h-6" />,
-    tier: "popular",
-    limitedTime: true
-  },
-  {
-    id: "pet-collectors",
-    name: "Pet Collector's Pack",
-    price: 24.99,
-    description: "For those who love their companions",
-    contents: ["5 Random Pet Eggs", "2 Legendary Pet Eggs", "1 Divine Pet Egg", "Pet Food x100", "Pet Training Scrolls x50", "2,500 Beak Coins"],
-    icon: <Gift className="w-6 h-6" />,
-    tier: "premium"
-  },
-  {
-    id: "guild-supporter",
-    name: "Guild Supporter Pack",
-    price: 34.99,
-    description: "Strengthen your guild with these resources",
-    contents: ["Guild Bank Deposit: 500,000 Gold", "Guild XP Boost (7 days)", "Guild Banner Unlock", "20 Guild Dungeon Keys", "10,000 Valor Tokens"],
-    icon: <Shield className="w-6 h-6" />,
-    tier: "legendary"
-  },
-  {
-    id: "founders-pack",
-    name: "Founder's Exclusive",
-    price: 199.99,
-    description: "Limited edition pack for true supporters",
-    contents: ["5,000,000 Gold", "1,000 Training Points", "10,000 Beak Coins", "500 Soul Gins", "Full X-Tier Set", "Full UMR Set", "1 SSUMR Divine Weapon", "Founder's Title (Permanent)", "Founder's Mount", "Founder's Pet", "VIP Status (Lifetime)", "100,000 Valor Tokens"],
-    icon: <Crown className="w-6 h-6" />,
-    tier: "ultimate",
-    limitedTime: true
-  }
+const CATEGORY_ICONS: Record<ValorPackCategory, React.ReactNode> = {
+  starter: <Gift className="w-4 h-4" />,
+  wealth: <Coins className="w-4 h-4" />,
+  gear: <Sword className="w-4 h-4" />,
+  pets: <Heart className="w-4 h-4" />,
+  cosmetics: <Sparkles className="w-4 h-4" />,
+  fishing: <Fish className="w-4 h-4" />,
+  crafting: <Hammer className="w-4 h-4" />,
+  guild: <Users className="w-4 h-4" />,
+  arena: <Swords className="w-4 h-4" />,
+  legendary: <Crown className="w-4 h-4" />,
+};
+
+const CATEGORY_STYLES: Record<ValorPackCategory, { card: string; icon: string }> = {
+  starter: { card: "from-slate-500/40 to-slate-700/40 border-slate-400/50", icon: "from-slate-500 to-slate-700" },
+  wealth: { card: "from-amber-500/40 to-yellow-700/40 border-amber-400/50", icon: "from-amber-500 to-yellow-700" },
+  gear: { card: "from-red-500/40 to-rose-700/40 border-red-400/50", icon: "from-red-500 to-rose-700" },
+  pets: { card: "from-emerald-500/40 to-green-700/40 border-emerald-400/50", icon: "from-emerald-500 to-green-700" },
+  cosmetics: { card: "from-pink-500/40 to-fuchsia-700/40 border-pink-400/50", icon: "from-pink-500 to-fuchsia-700" },
+  fishing: { card: "from-cyan-500/40 to-blue-700/40 border-cyan-400/50", icon: "from-cyan-500 to-blue-700" },
+  crafting: { card: "from-orange-500/40 to-amber-700/40 border-orange-400/50", icon: "from-orange-500 to-amber-700" },
+  guild: { card: "from-indigo-500/40 to-violet-700/40 border-indigo-400/50", icon: "from-indigo-500 to-violet-700" },
+  arena: { card: "from-rose-500/40 to-red-700/40 border-rose-400/50", icon: "from-rose-500 to-red-700" },
+  legendary: { card: "from-yellow-500/40 to-orange-700/40 border-yellow-400/50", icon: "from-yellow-500 to-orange-600" },
+};
+
+const TIER_STYLES = [
+  "bg-slate-600/60 text-slate-100 border-slate-400/50",
+  "bg-sky-600/60 text-sky-50 border-sky-400/50",
+  "bg-indigo-600/60 text-indigo-50 border-indigo-400/50",
+  "bg-fuchsia-600/60 text-fuchsia-50 border-fuchsia-400/50",
+  "bg-amber-500/70 text-amber-50 border-amber-300/60",
 ];
 
-const tierStyles = {
-  starter: "from-slate-500 to-slate-600 border-slate-400",
-  popular: "from-blue-500 to-indigo-600 border-blue-400",
-  premium: "from-purple-500 to-pink-600 border-purple-400",
-  legendary: "from-yellow-500 to-orange-600 border-yellow-400",
-  ultimate: "from-red-500 to-rose-600 border-red-400 animate-pulse-slow"
-};
-
-const tierLabels = {
-  starter: "Starter",
-  popular: "Popular",
-  premium: "Premium",
-  legendary: "Legendary",
-  ultimate: "Ultimate"
-};
+const CATEGORY_LABELS = Object.fromEntries(
+  VALOR_PACK_CATEGORIES.map((category) => [category.id, category.label]),
+) as Record<ValorPackCategory, string>;
 
 export default function ValorShop() {
   const [, navigate] = useLocation();
-  const { account, refetchAccount } = useGame();
+  const { account, refetchAccount, refreshInventory } = useGame();
   const { toast } = useToast();
-  const [selectedBundle, setSelectedBundle] = useState<ValorBundle | null>(null);
+  const [selectedPack, setSelectedPack] = useState<ShopPack | null>(null);
   const [isPurchasing, setIsPurchasing] = useState(false);
+  const [category, setCategory] = useState<ValorPackCategory>("starter");
 
-  const handlePurchase = (bundle: ValorBundle) => {
-    setSelectedBundle(bundle);
-  };
+  const { data, isLoading } = useQuery<{ packs: ShopPack[] }>({
+    queryKey: ["/api/valor-shop/bundles"],
+  });
+
+  const packs = data?.packs ?? [];
+  const featured = packs.filter((pack) => pack.featured);
+  // Featured packs already have their own row above, so don't repeat them below.
+  const inCategory = packs.filter((pack) => pack.category === category && !pack.featured);
+  const balance = account?.valorTokens || 0;
 
   const confirmPurchase = async () => {
-    if (!selectedBundle || !account) return;
-    
-    const valorCost = Math.ceil(selectedBundle.price);
-    const currentValor = account.valorTokens || 0;
-    
-    if (currentValor < valorCost) {
+    if (!selectedPack) return;
+
+    if (balance < selectedPack.priceValor) {
       toast({
         title: "Insufficient $Valor",
-        description: `You need ${valorCost} $Valor tokens but only have ${currentValor}. Get more from the admin!`,
-        variant: "destructive"
+        description: `You need ${selectedPack.priceValor.toLocaleString()} $Valor but only have ${balance.toLocaleString()}.`,
+        variant: "destructive",
       });
       return;
     }
-    
+
     setIsPurchasing(true);
-    
     try {
-      const bundleIdMap: Record<string, string> = {
-        "tiny-adventurer": "tiny_adventurer",
-        "gold-tp-stack": "gold_tp_stack",
-        "adventurers-starter": "adventurer_starter",
-        "warriors-arsenal": "champion_loot",
-        "champions-loot": "champion_loot",
-        "elite-guardian": "legend_treasure",
-        "legends-treasure": "legend_treasure",
-        "mythic-hoard": "valor_hero",
-        "valor-hero": "valor_hero",
-        "conquerors-legacy": "conqueror_legacy",
-        "season-pass": "adventurer_starter",
-        "collectors-vault": "conqueror_legacy",
-        "dragon-slayer": "valor_hero",
-        "divine-ascension": "conqueror_legacy",
-        "pet-collectors": "mythic_bond",
-        "guild-supporter": "legend_treasure",
-        "founders-pack": "conqueror_legacy",
-      };
-      
-      const backendBundleId = bundleIdMap[selectedBundle.id] || selectedBundle.id.replace(/-/g, "_");
-      
-      const res = await fetch("/api/valor-shop/purchase", {
+      const res = await fetch(`${API_BASE_URL}/api/valor-shop/purchase`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          accountId: account.id,
-          bundleId: backendBundleId
-        })
+        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+        body: JSON.stringify({ packId: selectedPack.id }),
+        credentials: "include",
       });
-      
-      const data = await res.json();
-      
-      if (data.success) {
+      const result = await res.json().catch(() => ({}));
+
+      if (res.ok && result.success) {
+        const granted: string[] = result.grantedItems || [];
+        const preview = granted.slice(0, 3).join(", ");
         toast({
           title: "Purchase Successful!",
-          description: `You purchased ${data.bundle}! Rewards have been added to your account.`,
+          description: `${selectedPack.name} added to your account: ${preview}${granted.length > 3 ? ` +${granted.length - 3} more` : ""}`,
         });
-        refetchAccount?.();
+        await Promise.all([refetchAccount?.(), refreshInventory?.()]);
+        setSelectedPack(null);
       } else {
         toast({
           title: "Purchase Failed",
-          description: data.error || "Something went wrong",
-          variant: "destructive"
+          description: result.error || "Something went wrong",
+          variant: "destructive",
         });
       }
-    } catch (error) {
+    } catch {
       toast({
         title: "Purchase Failed",
         description: "Failed to process purchase. Please try again.",
-        variant: "destructive"
+        variant: "destructive",
       });
     } finally {
       setIsPurchasing(false);
-      setSelectedBundle(null);
     }
   };
 
-  if (!account || account.role !== "player" && account.role !== "admin") {
+  if (!account || (account.role !== "player" && account.role !== "admin")) {
     navigate("/");
     return null;
   }
 
-  const featuredBundles = VALOR_BUNDLES.filter(b => b.featured);
-  const regularBundles = VALOR_BUNDLES.filter(b => !b.featured);
+  const renderPack = (pack: ShopPack, featuredCard: boolean) => {
+    const style = CATEGORY_STYLES[pack.category];
+    const affordable = balance >= pack.priceValor;
+
+    return (
+      <Card
+        key={pack.id}
+        className={`relative overflow-hidden border-2 bg-gradient-to-br ${style.card} bg-black/40 hover:scale-[1.02] transition-transform cursor-pointer`}
+        onClick={() => setSelectedPack(pack)}
+      >
+        {pack.bestValue && (
+          <div className="absolute top-0 right-0 bg-green-500 text-white text-xs font-bold px-3 py-1 rounded-bl-lg">
+            BEST VALUE
+          </div>
+        )}
+        <CardHeader className={featuredCard ? "" : "pb-2"}>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className={`p-2.5 rounded-xl bg-gradient-to-br ${style.icon} text-white shrink-0`}>
+                {CATEGORY_ICONS[pack.category]}
+              </div>
+              <div>
+                <CardTitle className={`${featuredCard ? "text-xl" : "text-base"} text-white`}>{pack.name}</CardTitle>
+                <div className="flex flex-wrap items-center gap-1 mt-1">
+                  <Badge variant="outline" className="text-xs">
+                    {CATEGORY_LABELS[pack.category]}
+                  </Badge>
+                  <Badge variant="outline" className={`text-xs border ${TIER_STYLES[valorPackTier(pack.priceValor) - 1]}`}>
+                    {valorPackTierLabel(pack.priceValor)}
+                  </Badge>
+                </div>
+              </div>
+            </div>
+            <div className="text-right shrink-0">
+              <p className={`${featuredCard ? "text-2xl" : "text-lg"} font-bold text-yellow-300`}>
+                {pack.priceValor.toLocaleString()}
+              </p>
+              <p className="text-[10px] uppercase tracking-wide text-yellow-500/80">$Valor</p>
+              <p className="text-[10px] text-muted-foreground">≈ {valorUsdLabel(pack.priceValor)}</p>
+            </div>
+          </div>
+          {featuredCard && (
+            <CardDescription className="text-slate-300 mt-2">{pack.description}</CardDescription>
+          )}
+        </CardHeader>
+        <CardContent className={featuredCard ? "" : "pt-0"}>
+          {!featuredCard && (
+            <p className="text-xs text-muted-foreground mb-2 line-clamp-2">{pack.description}</p>
+          )}
+          <div className={`space-y-1 ${featuredCard ? "" : "max-h-28 overflow-y-auto"} mb-3`}>
+            {pack.contents.map((line, idx) => (
+              <div key={idx} className="flex items-center gap-2 text-xs text-slate-200">
+                <Check className="w-3.5 h-3.5 text-green-400 shrink-0" />
+                <span>{line}</span>
+              </div>
+            ))}
+          </div>
+          <Button
+            className="w-full bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600"
+            disabled={!affordable}
+          >
+            {affordable ? "Purchase Now" : `Need ${(pack.priceValor - balance).toLocaleString()} more`}
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  };
 
   return (
     <div className="game-page">
-      <div 
+      <div
         className="absolute inset-0 bg-cover bg-center"
         style={{ backgroundImage: "url('/backdrops/shop.png')" }}
       />
       <div className="absolute inset-0 bg-gradient-to-b from-black/70 via-black/50 to-black/70" />
-      
+
       <div className="absolute inset-0 z-10 overflow-y-auto">
         <header className="sticky top-0 z-50 border-b border-red-500/30 bg-black/80 backdrop-blur">
           <div className="container mx-auto px-4 py-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-4">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => navigate("/world-map")}
-                >
+                <Button variant="ghost" size="sm" onClick={() => navigate("/world-map")}>
                   <ArrowLeft className="w-4 h-4 mr-2" />
                   Back to World
                 </Button>
@@ -325,7 +228,9 @@ export default function ValorShop() {
               </div>
               <div className="text-right">
                 <p className="text-sm text-muted-foreground">{account.username}</p>
-                <p className="text-sm font-medium text-yellow-400">{account.valorTokens?.toLocaleString() || 0} Valor Tokens</p>
+                <p className="text-sm font-medium text-yellow-400">
+                  {balance.toLocaleString()} $Valor
+                </p>
               </div>
             </div>
           </div>
@@ -334,128 +239,53 @@ export default function ValorShop() {
         <main className="container mx-auto px-4 py-8">
           <div className="text-center mb-8">
             <h2 className="text-3xl font-serif font-bold text-white mb-2">Premium Bundles</h2>
-            <p className="text-muted-foreground">Power up your adventure with exclusive value packs</p>
+            <p className="text-muted-foreground">
+              Spend $Valor tokens on packs for every part of your adventure
+            </p>
           </div>
 
-          {featuredBundles.length > 0 && (
+          {featured.length > 0 && (
             <div className="mb-12">
               <h3 className="text-xl font-semibold text-yellow-400 mb-4 flex items-center gap-2">
                 <Star className="w-5 h-5" />
                 Featured Bundles
               </h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {featuredBundles.map((bundle) => (
-                  <Card 
-                    key={bundle.id}
-                    className={`relative overflow-hidden border-2 bg-gradient-to-br ${tierStyles[bundle.tier]} bg-opacity-20 hover:scale-[1.02] transition-transform cursor-pointer`}
-                    onClick={() => handlePurchase(bundle)}
-                  >
-                    {bundle.bestValue && (
-                      <div className="absolute top-0 right-0 bg-green-500 text-white text-xs font-bold px-3 py-1 rounded-bl-lg">
-                        BEST VALUE
-                      </div>
-                    )}
-                    {bundle.limitedTime && (
-                      <div className="absolute top-0 left-0 bg-red-500 text-white text-xs font-bold px-3 py-1 rounded-br-lg flex items-center gap-1">
-                        <Clock className="w-3 h-3" /> LIMITED
-                      </div>
-                    )}
-                    <CardHeader>
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className={`p-3 rounded-xl bg-gradient-to-br ${tierStyles[bundle.tier]}`}>
-                            {bundle.icon}
-                          </div>
-                          <div>
-                            <CardTitle className="text-xl text-white">{bundle.name}</CardTitle>
-                            <Badge variant="outline" className="mt-1">{tierLabels[bundle.tier]}</Badge>
-                          </div>
-                        </div>
-                        <div className="text-right">
-                          {bundle.originalPrice && (
-                            <p className="text-sm text-muted-foreground line-through">${bundle.originalPrice}</p>
-                          )}
-                          <p className="text-2xl font-bold text-green-400">${bundle.price}</p>
-                        </div>
-                      </div>
-                      <CardDescription className="text-slate-300 mt-2">{bundle.description}</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid grid-cols-2 gap-2">
-                        {bundle.contents.map((item, idx) => (
-                          <div key={idx} className="flex items-center gap-2 text-sm text-slate-200">
-                            <Check className="w-4 h-4 text-green-400 shrink-0" />
-                            <span>{item}</span>
-                          </div>
-                        ))}
-                      </div>
-                      <Button className="w-full mt-4 bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600">
-                        Purchase Now
-                      </Button>
-                    </CardContent>
-                  </Card>
-                ))}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                {featured.map((pack) => renderPack(pack, true))}
               </div>
             </div>
           )}
 
           <div>
-            <h3 className="text-xl font-semibold text-white mb-4">All Bundles</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {regularBundles.map((bundle) => (
-                <Card 
-                  key={bundle.id}
-                  className={`relative overflow-hidden border bg-black/50 hover:bg-black/70 hover:scale-[1.02] transition-all cursor-pointer`}
-                  onClick={() => handlePurchase(bundle)}
-                >
-                  {bundle.bestValue && (
-                    <div className="absolute top-0 right-0 bg-green-500 text-white text-xs font-bold px-2 py-0.5 rounded-bl-lg">
-                      BEST VALUE
-                    </div>
-                  )}
-                  {bundle.limitedTime && (
-                    <div className="absolute top-0 left-0 bg-red-500 text-white text-xs font-bold px-2 py-0.5 rounded-br-lg flex items-center gap-1">
-                      <Clock className="w-3 h-3" /> LIMITED
-                    </div>
-                  )}
-                  <CardHeader className="pb-2">
-                    <div className="flex items-center gap-2">
-                      <div className={`p-2 rounded-lg bg-gradient-to-br ${tierStyles[bundle.tier]}`}>
-                        {bundle.icon}
-                      </div>
-                      <div className="flex-1">
-                        <CardTitle className="text-base text-white">{bundle.name}</CardTitle>
-                        <Badge variant="outline" className="text-xs mt-0.5">{tierLabels[bundle.tier]}</Badge>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="pt-0">
-                    <p className="text-xs text-muted-foreground mb-2 line-clamp-2">{bundle.description}</p>
-                    <div className="space-y-1 mb-3 max-h-24 overflow-y-auto">
-                      {bundle.contents.slice(0, 4).map((item, idx) => (
-                        <div key={idx} className="flex items-center gap-1 text-xs text-slate-300">
-                          <Check className="w-3 h-3 text-green-400 shrink-0" />
-                          <span className="truncate">{item}</span>
-                        </div>
-                      ))}
-                      {bundle.contents.length > 4 && (
-                        <p className="text-xs text-muted-foreground">+{bundle.contents.length - 4} more items</p>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-between">
-                      {bundle.originalPrice && (
-                        <p className="text-xs text-muted-foreground line-through">${bundle.originalPrice}</p>
-                      )}
-                      <p className="text-lg font-bold text-green-400">${bundle.price}</p>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            <h3 className="text-xl font-semibold text-white mb-4 flex items-center gap-2">
+              <Package className="w-5 h-5" />
+              Browse by Category
+            </h3>
+
+            <Tabs value={category} onValueChange={(value) => setCategory(value as ValorPackCategory)}>
+              <TabsList className="flex flex-wrap h-auto w-full justify-start gap-1 bg-black/50 mb-5">
+                {VALOR_PACK_CATEGORIES.map((entry) => (
+                  <TabsTrigger key={entry.id} value={entry.id} className="flex items-center gap-1.5 text-xs">
+                    {CATEGORY_ICONS[entry.id]}
+                    {entry.label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+
+            {isLoading ? (
+              <p className="text-center text-muted-foreground py-12">Loading packs…</p>
+            ) : inCategory.length === 0 ? (
+              <p className="text-center text-muted-foreground py-12">No packs in this category yet.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {inCategory.map((pack) => renderPack(pack, false))}
+              </div>
+            )}
           </div>
         </main>
 
-        <Dialog open={!!selectedBundle} onOpenChange={() => setSelectedBundle(null)}>
+        <Dialog open={!!selectedPack} onOpenChange={(open) => !open && setSelectedPack(null)}>
           <DialogContent className="max-w-md">
             <DialogHeader>
               <DialogTitle className="font-serif flex items-center gap-2">
@@ -463,51 +293,61 @@ export default function ValorShop() {
                 Confirm Purchase
               </DialogTitle>
               <DialogDescription>
-                You're about to purchase {selectedBundle?.name}
+                You're about to purchase {selectedPack?.name}
               </DialogDescription>
             </DialogHeader>
-            
-            {selectedBundle && (
+
+            {selectedPack && (
               <div className="py-4">
-                <div className={`p-4 rounded-lg bg-gradient-to-br ${tierStyles[selectedBundle.tier]} bg-opacity-20 mb-4`}>
+                <div className={`p-4 rounded-lg bg-gradient-to-br ${CATEGORY_STYLES[selectedPack.category].card} bg-black/40 mb-4`}>
                   <div className="flex items-center gap-3 mb-3">
-                    <div className={`p-2 rounded-lg bg-gradient-to-br ${tierStyles[selectedBundle.tier]}`}>
-                      {selectedBundle.icon}
+                    <div className={`p-2 rounded-lg bg-gradient-to-br ${CATEGORY_STYLES[selectedPack.category].icon} text-white`}>
+                      {CATEGORY_ICONS[selectedPack.category]}
                     </div>
                     <div>
-                      <h3 className="font-bold text-lg">{selectedBundle.name}</h3>
-                      <p className="text-2xl font-bold text-green-400">${selectedBundle.price}</p>
+                      <h3 className="font-bold text-lg">{selectedPack.name}</h3>
+                      <p className="text-2xl font-bold text-yellow-300">
+                        {selectedPack.priceValor.toLocaleString()} $Valor
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {valorPackTierLabel(selectedPack.priceValor)} · ≈ {valorUsdLabel(selectedPack.priceValor)}
+                      </p>
                     </div>
                   </div>
-                  <div className="space-y-1">
-                    {selectedBundle.contents.map((item, idx) => (
+                  <div className="space-y-1 max-h-56 overflow-y-auto">
+                    {selectedPack.contents.map((line, idx) => (
                       <div key={idx} className="flex items-center gap-2 text-sm">
-                        <Check className="w-4 h-4 text-green-400" />
-                        <span>{item}</span>
+                        <Check className="w-4 h-4 text-green-400 shrink-0" />
+                        <span>{line}</span>
                       </div>
                     ))}
                   </div>
                 </div>
                 <div className="flex items-center justify-between p-3 bg-muted rounded-lg">
                   <span className="text-sm">Your $Valor Balance:</span>
-                  <span className="font-bold text-red-400">{account?.valorTokens?.toLocaleString() || 0} $Valor</span>
+                  <span className="font-bold text-yellow-400">{balance.toLocaleString()} $Valor</span>
                 </div>
-                <p className="text-xs text-muted-foreground text-center mt-2">
-                  $Valor tokens will be deducted from your account.
-                </p>
+                <div className="flex items-center justify-between p-3 bg-muted rounded-lg mt-2">
+                  <span className="text-sm">Balance After Purchase:</span>
+                  <span className="font-bold text-green-400">
+                    {Math.max(0, balance - selectedPack.priceValor).toLocaleString()} $Valor
+                  </span>
+                </div>
               </div>
             )}
 
             <DialogFooter className="gap-2">
-              <Button variant="outline" onClick={() => setSelectedBundle(null)} disabled={isPurchasing}>
+              <Button variant="outline" onClick={() => setSelectedPack(null)} disabled={isPurchasing}>
                 Cancel
               </Button>
-              <Button 
+              <Button
                 onClick={confirmPurchase}
                 className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600"
-                disabled={isPurchasing || (account?.valorTokens || 0) < Math.ceil(selectedBundle?.price || 0)}
+                disabled={isPurchasing || balance < (selectedPack?.priceValor || 0)}
               >
-                {isPurchasing ? "Processing..." : `Purchase for ${Math.ceil(selectedBundle?.price || 0)} $Valor`}
+                {isPurchasing
+                  ? "Processing..."
+                  : `Purchase for ${(selectedPack?.priceValor || 0).toLocaleString()} $Valor`}
               </Button>
             </DialogFooter>
           </DialogContent>

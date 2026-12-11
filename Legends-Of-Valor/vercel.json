@@ -1,6 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "_comment_api_destination": "After the first Render deploy, replace YOUR_RENDER_SERVICE with your actual Render subdomain (e.g. legends-of-valor-backend) and redeploy on Vercel.",
   "installCommand": "npm install",
   "buildCommand": "npm run build:frontend",
   "outputDirectory": "dist/public",

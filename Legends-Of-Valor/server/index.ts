@@ -38,10 +38,6 @@ app.use((req, res, next) => {
 const healthHandler = (_req: Request, res: Response) => {
   res.json({ status: "ok", timestamp: new Date().toISOString() });
 };
-// Only intercept / in production — in dev, Vite serves the frontend from root
-if (process.env.NODE_ENV === "production") {
-  app.get("/", healthHandler);
-}
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);
 
@@ -151,11 +147,11 @@ httpServer.listen(
   // setting up all the other routes so the catch-all route
   // doesn't interfere with the other routes
   if (process.env.NODE_ENV === "production") {
-    // Only serve static frontend assets when SERVE_STATIC=true is set.
-    // On Railway (API-only deployment) this env var is not set, so the
-    // backend runs as a pure API server without requiring dist/public.
-    if (process.env.SERVE_STATIC === "true") {
-      serveStatic(app);
+    // Single-service deployments serve the built SPA from dist/public.
+    // When only the backend was built, this is a no-op and the server
+    // runs as a pure API server.
+    if (serveStatic(app)) {
+      log("serving built SPA from dist/public");
     }
   } else {
     const { setupVite } = await import("./vite");

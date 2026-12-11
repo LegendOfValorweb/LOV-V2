@@ -4,9 +4,16 @@ import { db } from "./db";
 import { playerStorylines, aiAdminRequests, coopSessions, type CoopChatMessage } from "@shared/schema";
 import { eq } from "drizzle-orm";
 
-const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY || "");
+const apiKey = (process.env.GOOGLE_API_KEY || "").trim();
+const genAI = apiKey ? new GoogleGenerativeAI(apiKey) : null;
 
-const GEMINI_MODEL = "gemini-1.5-flash";
+// Gemini 1.5 Flash has been retired — keep the model overridable per deployment.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+
+// The Story Guide still answers questions when no AI key is configured.
+function isAIConfigured(): boolean {
+  return genAI !== null;
+}
 
 // Simple in-memory rate limiter: max 1 request per 4 seconds per account
 const lastRequestTime = new Map<string, number>();
@@ -18,7 +25,13 @@ function isRateLimited(accountId: string): boolean {
   return false;
 }
 
+function requireGenAI(): GoogleGenerativeAI {
+  if (!genAI) throw new Error("GOOGLE_API_KEY is not configured");
+  return genAI;
+}
+
 function getModel(systemInstruction: string) {
+  if (!genAI) throw new Error("GOOGLE_API_KEY is not configured");
   return genAI.getGenerativeModel({
     model: GEMINI_MODEL,
     systemInstruction,
@@ -173,9 +186,24 @@ export interface AIResponse {
   adminRequests: Array<{ type: string; message: string }>;
 }
 
-// Convert stored history (OpenAI format) to Gemini chat history format
+// Convert stored history (OpenAI format) to Gemini chat history format.
+// Gemini requires alternating turns that open with a user message.
 function toGeminiHistory(history: ChatMessage[]) {
-  return history.map((m) => ({
+  const normalized: ChatMessage[] = [];
+  for (const m of history) {
+    if (!m?.content?.trim()) continue;
+    const role: ChatMessage["role"] = m.role === "assistant" ? "assistant" : "user";
+    const prev = normalized[normalized.length - 1];
+    if (prev && prev.role === role) {
+      normalized[normalized.length - 1] = { role, content: `${prev.content}\n${m.content}` };
+    } else {
+      normalized.push({ role, content: m.content });
+    }
+  }
+  while (normalized.length > 0 && normalized[0].role === "assistant") {
+    normalized.shift();
+  }
+  return normalized.map((m) => ({
     role: m.role === "assistant" ? "model" : "user",
     parts: [{ text: m.content }],
   }));
@@ -346,15 +374,19 @@ export async function getTutorialContent(
   const storyline = await getPlayerStoryline(accountId);
   const personality = PERSONALITY_MODIFIERS[storyline.guidePersonality || "friendly"];
 
+  if (!isAIConfigured()) {
+    return getTutorialFallback(topic, account.username);
+  }
+
   try {
     const model = getModel(GAME_SYSTEM_PROMPT + "\n\n" + personality);
     const result = await model.generateContent(
       `${tutorialPrompt}\n\nPlayer name: ${account.username}`
     );
-    return result.response.text() || "Let me guide you through the basics...";
+    return result.response.text() || getTutorialFallback(topic, account.username);
   } catch (error) {
     console.error("Tutorial error:", error);
-    return "Welcome! Visit the World Map to explore zones. The Shop has gear, and the Mystic Tower offers combat challenges.";
+    return getTutorialFallback(topic, account.username);
   }
 }
 
@@ -372,6 +404,70 @@ const FALLBACK_RESPONSES = [
 function getFallbackResponse(playerName: string): string {
   const template = FALLBACK_RESPONSES[Math.floor(Math.random() * FALLBACK_RESPONSES.length)];
   return template.replace(/{name}/g, playerName);
+}
+
+// Deterministic, in-character guide answer used when no AI key is configured,
+// so the Story Guide still answers real questions about the game.
+function getOfflineGuideResponse(account: any, message: string): string {
+  const m = message.toLowerCase();
+  const name = account.username;
+  const stats = `You stand as ${account.rank}, Floor ${account.npcFloor} Level ${account.npcLevel}, holding ${Number(account.gold || 0).toLocaleString()} gold and ${Number(account.trainingPoints || 0).toLocaleString()} Training Points.`;
+
+  if (/start|begin|first|new|what should i do/.test(m)) {
+    return `Then listen well, ${name}. ${stats}\n\nDo these three things in order:\n1. Open your Inventory and equip your starter weapon and armor.\n2. Spend your Training Points at your Base training grounds — strength first if you want faster kills.\n3. Enter the Mystic Tower and clear Floor 1. Every floor you finish raises your rank and your gold.\n\nReturn and tell me how the first battle goes.`;
+  }
+  if (/combat|fight|battle|attack|defend|tower/.test(m)) {
+    return `Combat rewards patience, ${name}. Attack with your STR, Defend to blunt a heavy blow, and keep spells for enemies whose defense you cannot break. Elements stack — two matching runes double your damage, three or more multiply it fivefold.\n\nThe Mystic Tower is your proving ground: clear all 100 levels of a floor to advance. ${stats}`;
+  }
+  if (/gold|money|earn|rich|reward/.test(m)) {
+    return `Gold follows rank, ${name}. Higher ranks earn up to six times more from the same battles, so climb first and farm second. Sell spare gear, take Quest Board contracts, and never neglect the tower — its rewards scale with you.\n\n${stats}`;
+  }
+  if (/pet|egg|hatch|companion|bird/.test(m)) {
+    return `A pet is not a trinket, ${name} — it is a second blade. Hatch eggs at the Pet Training Grounds, feed and train the beast, then equip it before every battle. Watch its element: the right matchup wins fights your stats cannot.\n\n${stats}`;
+  }
+  if (/guild|friend|co-?op|team/.test(m)) {
+    return `No hero holds the Hell Zone alone, ${name}. Join a guild for shared vaults, dungeon runs and buffs, and use Co-op to fight beside another champion. A guild that trains together climbs together.\n\n${stats}`;
+  }
+  if (/quest|objective|mission|daily/.test(m)) {
+    return `The Quest Board rotates daily and weekly contracts scaled to your rank, ${name}. Take them before you grind — they pay for the battles you were going to fight anyway.\n\n${stats}`;
+  }
+  if (/rank|xp|promot|level up/.test(m)) {
+    return `Rank is power, ${name}. Every promotion grants a permanent percentage to all your stats, up to +96% at Mythical Legend, and unlocks new zones and the army system. Win battles, meet the XP threshold shown at your Base, and promote one step at a time.\n\n${stats}`;
+  }
+  return `I hear you, ${name}, though the old magic is quiet today and my sight into the deeper lore is clouded. Ask me about combat, gold, ranks, pets, quests or guilds and I will answer plainly.\n\n${stats}`;
+}
+
+const TUTORIAL_FALLBACKS: Record<string, string> = {
+  newPlayer: `Welcome to Legends of Valor, {name}. Here is your path:
+
+1. World Map — your hub. Click a zone to travel; the Mystic Tower glows green as the best first stop.
+2. Capital City Shop — buy a weapon and armor before your first real fight.
+3. Mystic Tower — 50 floors of 100 levels. Clear a floor to advance and earn Soul Shards.
+4. Pet Training Grounds — hatch and train a companion; it fights beside you.
+5. Your Base — upgrade rooms for storage, crafting, training and vault interest.
+
+Equip your starter gear, spend your Training Points, then win your first tower battle.`,
+  combatIntro: `Combat is turn-based, {name}:
+
+• Attack — damage scales with your STR.
+• Defend — blocks damage outright when your DEF exceeds the enemy's ATK.
+• Spell / Trick — bypasses defense; use it on enemies you cannot out-hit.
+• Dodge — a chance to avoid the hit entirely.
+
+Elements stack: two matching runes double your damage, three or more multiply it fivefold. Equip your pet and gear before every battle.`,
+  storyProgress: `Your story moves with your climb, {name}:
+
+• Act I — The Awakening (Floors 1–15): learn the world and recover your first Valor Shard.
+• Act II — The Fractured Realms (Floors 16–35): the Void Covenant rises.
+• Act III — The Hell Zone (Floors 36–50): the final fragment waits behind the Eclipse Sovereign.
+• Act IV — The Convergence War: endgame, where your choices reshape the realm.
+
+Clear tower floors to advance each act; your rank gates the zones that carry the next chapter.`,
+};
+
+function getTutorialFallback(topic: string, name: string): string {
+  const text = TUTORIAL_FALLBACKS[topic] || TUTORIAL_FALLBACKS.newPlayer;
+  return text.replace(/{name}/g, name);
 }
 
 // Main chat function
@@ -402,8 +498,20 @@ ${personality}
 `;
 
     const systemInstruction = GAME_SYSTEM_PROMPT + "\n\n" + playerContext;
+
+    if (!isAIConfigured()) {
+      const reply = getOfflineGuideResponse(account, playerMessage);
+      const newHistory = [
+        ...conversationHistory,
+        { role: "user" as const, content: playerMessage },
+        { role: "assistant" as const, content: reply },
+      ].slice(-50);
+      try { await updatePlayerStoryline(accountId, { conversationHistory: newHistory }); } catch (_) {}
+      return { message: reply, rewardRequests: [], adminRequests: [] };
+    }
+
     if (isRateLimited(accountId)) {
-      const fallback = getFallbackResponse(account.username);
+      const fallback = getOfflineGuideResponse(account, playerMessage);
       const newHistory = [
         ...conversationHistory,
         { role: "user" as const, content: playerMessage },
@@ -413,7 +521,7 @@ ${personality}
       return { message: fallback, rewardRequests: [], adminRequests: [] };
     }
 
-    const model = genAI.getGenerativeModel({
+    const model = requireGenAI().getGenerativeModel({
       model: GEMINI_MODEL,
       systemInstruction,
       generationConfig: { temperature: 0.8, maxOutputTokens: 500 },
@@ -543,7 +651,7 @@ export async function generateFullWalkthrough(accountId: string): Promise<string
 Keep it friendly, comprehensive but not overwhelming. About 300-400 words.`;
 
   try {
-    const model = genAI.getGenerativeModel({
+    const model = requireGenAI().getGenerativeModel({
       model: GEMINI_MODEL,
       systemInstruction: GAME_SYSTEM_PROMPT,
       generationConfig: { temperature: 0.7, maxOutputTokens: 600 },
@@ -650,7 +758,7 @@ ${senderUsername} says: "${message}"
   }
 
   try {
-    const model = genAI.getGenerativeModel({
+    const model = requireGenAI().getGenerativeModel({
       model: GEMINI_MODEL,
       systemInstruction: COOP_GM_SYSTEM_PROMPT + "\n\n" + playerContext,
       generationConfig: { temperature: 0.9, maxOutputTokens: 600 },

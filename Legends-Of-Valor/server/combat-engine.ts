@@ -207,6 +207,8 @@ const RANK_BASE_HP: Record<string, number> = {
 
 export function calculateMaxHP(stats: CombatStats, level: number, race?: string | null, rank?: string | null): number {
   const safe = safeStats(stats);
+  // Explicit HP pool wins (used by balance-scaled NPCs); otherwise derive from stats.
+  if (safe.maxHP && safe.maxHP > 0) return Math.floor(safe.maxHP);
   const raceHP = (race && RACE_BASE_HP[race]) ? RACE_BASE_HP[race] : 100;
   const rankHP = (rank && RANK_BASE_HP[rank]) ? RANK_BASE_HP[rank] : Math.floor(safeNumber(level, 1) * 10);
   const vitality = safe.Pot || 0;
@@ -249,7 +251,8 @@ export function calculateCritical(attackerLuck: number, attackerRank?: string | 
   const safeLuck = safeNumber(attackerLuck, 0);
   const critChance = Math.min(safeLuck / 40, 0.5);
   const isCritical = Math.random() < critChance;
-  const baseMult = (attackerRank && RANK_CRIT_MULTIPLIER[attackerRank]) ? RANK_CRIT_MULTIPLIER[attackerRank] : 3.0;
+  // Rankless combatants (tower/zone NPCs) crit at the baseline rate, not a bonus rate.
+  const baseMult = (attackerRank && RANK_CRIT_MULTIPLIER[attackerRank]) ? RANK_CRIT_MULTIPLIER[attackerRank] : RANK_CRIT_MULTIPLIER["Novice"];
   const multiplier = isCritical ? baseMult : 1;
   return { isCritical, multiplier };
 }

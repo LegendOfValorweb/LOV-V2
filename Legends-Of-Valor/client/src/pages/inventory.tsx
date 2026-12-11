@@ -417,6 +417,7 @@ export default function Inventory() {
   }
 
   const capPercent = carryCapacity ? Math.min(100, (carryCapacity.currentWeight / carryCapacity.maxCapacity) * 100) : 0;
+  const maxTrainAmount = Math.floor((account.trainingPoints || 0) / 10);
   const capClass = carryCapacity?.isFull ? "rpg-cap-full" : capPercent > 80 ? "rpg-cap-warn" : "rpg-cap-ok";
 
   const emptySlotCount = Math.max(0, 24 - filteredInventoryItems.length);
@@ -545,7 +546,7 @@ export default function Inventory() {
                     <span style={{ fontFamily: "var(--font-mono)", color: "hsl(45 10% 55%)", width: 40 }}>{STAT_ICONS[stat]} {stat}</span>
                     <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: STAT_COLORS[stat], width: 40 }}>{(account.stats as any)?.[stat] || 10}</span>
                     <div style={{ display: "flex", gap: 2 }}>
-                      {[1, 10, 100].map(amt => (
+                      {[1, 10, 100, 1_000].map(amt => (
                         <button
                           key={amt}
                           onClick={() => handleTrainStat(stat, amt)}
@@ -560,6 +561,18 @@ export default function Inventory() {
                           +{amt}
                         </button>
                       ))}
+                      <button
+                        onClick={() => handleTrainStat(stat, maxTrainAmount)}
+                        disabled={isTrainingStat || maxTrainAmount < 1}
+                        style={{
+                          padding: "2px 6px", fontSize: "0.55rem", fontFamily: "var(--font-mono)",
+                          background: "hsl(240 8% 16%)", border: "1px solid hsl(240 8% 25%)", borderRadius: 2,
+                          color: maxTrainAmount >= 1 ? "hsl(45 10% 80%)" : "hsl(45 10% 35%)",
+                          cursor: maxTrainAmount >= 1 && !isTrainingStat ? "pointer" : "not-allowed",
+                        }}
+                      >
+                        MAX
+                      </button>
                     </div>
                   </div>
                 ))}

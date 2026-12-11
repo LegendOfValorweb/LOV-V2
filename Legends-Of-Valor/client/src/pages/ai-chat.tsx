@@ -120,10 +120,17 @@ export default function AIChat() {
     setLoadingTutorial(true);
     try {
       const res = await fetch(`/api/ai/tutorial/${account.id}/${topic}`);
+      if (!res.ok) throw new Error("Failed to load tutorial");
       const data = await res.json();
+      if (!data.content) throw new Error("Empty tutorial");
       setTutorialContent(data.content);
     } catch (error) {
       console.error("Failed to fetch tutorial:", error);
+      toast({
+        title: "Could not load the tutorial",
+        description: "Please try again in a moment.",
+        variant: "destructive",
+      });
     }
     setLoadingTutorial(false);
   };
@@ -502,7 +509,7 @@ export default function AIChat() {
                 ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                onKeyPress={handleKeyPress}
+                onKeyDown={handleKeyPress}
                 placeholder="Ask about quests, lore, or your adventure..."
                 className="flex-1 bg-gray-700/50 border-purple-500/30 focus:border-purple-400"
                 disabled={chatMutation.isPending}

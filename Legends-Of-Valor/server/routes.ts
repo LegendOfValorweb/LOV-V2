@@ -22,6 +22,8 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
+import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
@@ -69,7 +71,7 @@ import { eq, sql, and, lt, lte, gt, gte, ne, desc, inArray } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getActiveWorldBoss, spawnWorldBoss, recordBossDamage, MAX_ATTACKS_PER_BOSS, getPlayerBossAttackCount } from "./world-boss";
-import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, type AuthRequest } from "./auth";
+import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, adminMiddleware, type AuthRequest } from "./auth";
 import { 
   runAutoCombat, 
   calculateCombatRewards, 
@@ -118,41 +120,29 @@ const MAX_PLAYERS_PER_RACE = 20; // Max 20 players per race
 const SESSION_TIMEOUT = 30 * 60 * 1000; // 30 minutes of inactivity
 const SLEEP_TIMEOUT = 60 * 60 * 1000; // 60 minutes of inactivity to sleep the app
 
-// Floor requirements calibrated to the 1.5× tower formula:
-// Floors 1-12 = early-game (Novice→Grandmaster, achievable in first few hundred wins)
-// Floors 13-22 = mid-game (Champion→Ascendant, serious grinding required)
-// Floors 23-35 = late-game (Legend→Mythical Legend, dedicated long-term play)
-// Floors 36-50 = post-prestige endgame (aspirational; prestige multipliers required)
-const RANK_REQUIREMENTS = [
-  { rank: "Novice",          index: 0,  winsRequired: 0,      floorRequired: 1  },
-  { rank: "Apprentice",      index: 1,  winsRequired: 5,      floorRequired: 1  },
-  { rank: "Initiate",        index: 2,  winsRequired: 15,     floorRequired: 2  },
-  { rank: "Journeyman",      index: 3,  winsRequired: 30,     floorRequired: 3  },
-  { rank: "Adept",           index: 4,  winsRequired: 60,     floorRequired: 5  },
-  { rank: "Expert",          index: 5,  winsRequired: 120,    floorRequired: 7  },
-  { rank: "Master",          index: 6,  winsRequired: 250,    floorRequired: 9  },
-  { rank: "Grandmaster",     index: 7,  winsRequired: 500,    floorRequired: 12 },
-  { rank: "Champion",        index: 8,  winsRequired: 1000,   floorRequired: 15 },
-  { rank: "Overlord",        index: 9,  winsRequired: 2000,   floorRequired: 18 },
-  { rank: "Sovereign",       index: 10, winsRequired: 5000,   floorRequired: 22 },
-  { rank: "Ascendant",       index: 11, winsRequired: 10000,  floorRequired: 26 },
-  { rank: "Legend",          index: 12, winsRequired: 25000,  floorRequired: 29 },
-  { rank: "Mythic",          index: 13, winsRequired: 50000,  floorRequired: 32 },
-  { rank: "Mythical Legend", index: 14, winsRequired: 100000, floorRequired: 35 },
-];
+// Rank requirements are aligned with tower progress in shared/balance.ts:
+// roughly one rank per few floors, so a player who keeps climbing the tower
+// also keeps promoting. Thresholds live in one place — that file.
+// Floors 1-12 = early game, 13-24 = mid game, 25-35 = late game, 36-50 = endgame.
+const RANK_REQUIREMENTS = playerRanks.map((rank, index) => ({
+  rank,
+  index,
+  winsRequired: RANK_WINS_REQUIRED[index] ?? 0,
+  floorRequired: RANK_FLOOR_REQUIRED[index] ?? 1,
+}));
 
 async function checkAndAutoRankUp(accountId: string, wins: number, floor: number): Promise<void> {
   try {
     const account = await storage.getAccount(accountId);
     if (!account || account.role !== "player") return;
 
-    const currentRankIndex = playerRanks.indexOf(account.rank as any) ?? 0;
+    const currentRankIndex = Math.max(0, playerRanks.indexOf(account.rank as any));
     let highestEligibleIndex = currentRankIndex;
 
-    for (const req of RANK_REQUIREMENTS) {
-      if (req.index > currentRankIndex && wins >= req.winsRequired && floor >= req.floorRequired) {
-        highestEligibleIndex = req.index;
-      }
+    // One promotion at a time: you may only step to the very next rank.
+    const nextReq = RANK_REQUIREMENTS[currentRankIndex + 1];
+    if (nextReq && wins >= nextReq.winsRequired && floor >= nextReq.floorRequired) {
+      highestEligibleIndex = nextReq.index;
     }
 
     if (highestEligibleIndex > currentRankIndex) {
@@ -403,6 +393,7 @@ async function collectOfflineTraining(account: any): Promise<any | null> {
     offlineTrainingStat: null,
     offlineTrainingStartedAt: null,
   }).where(eq(accounts.id, account.id));
+  evictAccountCache(account.id);
   
   return { stat, xpGained: totalXp, hoursElapsed: Math.floor(cappedHours * 10) / 10 };
 }
@@ -430,6 +421,7 @@ async function collectVaultInterest(account: any): Promise<any | null> {
     vaultGold: vaultGold + interest,
     lastVaultInterest: now,
   }).where(eq(accounts.id, account.id));
+  evictAccountCache(account.id);
   
   return { interest, hoursElapsed: Math.floor(cappedHours * 10) / 10 };
 }
@@ -438,6 +430,9 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+
+  // Every /api/admin/* route requires a valid admin session (JWT or cookie).
+  app.use("/api/admin", authMiddleware, adminMiddleware);
 
   // Initialize server achievements (Honour Hall)
   initServerAchievements().catch(err => console.error("[HonourHall] Init error:", err));
@@ -797,6 +792,7 @@ export async function registerRoutes(
         await db.update(accounts).set({ 
           currentSessionId: sessionId 
         }).where(eq(accounts.id, existing.id));
+        evictAccountCache(existing.id);
 
         const token = generateToken({ id: existing.id, username: existing.username, sessionId });
         res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
@@ -814,7 +810,8 @@ export async function registerRoutes(
           loginAccount = (await storage.getAccount(existing.id))!;
         }
         
-        return res.json({ ...loginAccount, token });
+        const { password: _loginPw, ...safeLoginAccount } = loginAccount;
+        return res.json({ ...safeLoginAccount, token });
       }
       
       if (activeSessions.size >= MAX_PLAYERS) {
@@ -824,6 +821,17 @@ export async function registerRoutes(
           currentPlayers: activeSessions.size,
           maxPlayers: MAX_PLAYERS,
         });
+      }
+
+      // Admin accounts can only be bootstrapped while none exists; afterwards an admin creates them.
+      if (role === "admin") {
+        const [existingAdmin] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.role, "admin")).limit(1);
+        if (existingAdmin) {
+          return res.status(403).json({
+            error: "Admin registration is closed",
+            message: "An admin account already exists. Ask that admin to create your account.",
+          });
+        }
       }
 
       // V2: Validate race selection for new player accounts
@@ -922,7 +930,8 @@ export async function registerRoutes(
         broadcastToAdmins("playerUpdate", safeAccount);
       }
       
-      return res.status(201).json({ ...account, token });
+      const { password: _newPw, ...safeNewAccount } = account;
+      return res.status(201).json({ ...safeNewAccount, token });
     } catch (error) {
       console.error("Login error:", error);
       if (error instanceof z.ZodError) {
@@ -962,6 +971,7 @@ export async function registerRoutes(
         respawnLocation: "base",
         weaknessDebuffExpires: weaknessExpires,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -994,6 +1004,7 @@ export async function registerRoutes(
         ghostState: false,
         reviveTokens: account.reviveTokens - 1,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -1035,6 +1046,7 @@ export async function registerRoutes(
         ghostState: false,
         equippedPetId: null,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -1102,6 +1114,7 @@ export async function registerRoutes(
 
       await db.update(petsTable).set({ isFainted: false }).where(eq(petsTable.id, req.params.petId));
       await db.update(accounts).set({ gold: account.gold - reviveCost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: `${pet.name} has been revived!`, goldSpent: reviveCost });
     } catch (error) {
@@ -1129,6 +1142,7 @@ export async function registerRoutes(
 
       await db.update(inventoryItems).set({ durability: item.maxDurability }).where(eq(inventoryItems.id, req.params.itemId));
       await db.update(accounts).set({ gold: account.gold - repairCost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: "Item repaired!", goldSpent: repairCost, newDurability: item.maxDurability });
     } catch (error) {
@@ -1247,13 +1261,13 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/accounts", async (req, res) => {
+  app.post("/api/accounts", authMiddleware, adminMiddleware, async (req: AuthRequest, res) => {
     try {
       const body = insertAccountSchema.parse(req.body);
       
       const existing = await storage.getAccountByUsername(body.username);
       if (existing) {
-        return res.json(existing);
+        return res.status(409).json({ error: "Username already taken" });
       }
       
       const account = await storage.createAccount(body);
@@ -1264,7 +1278,8 @@ export async function registerRoutes(
         await storage.updateAccount(account.id, { geneticTraits: traitIds } as any);
         evictAccountCache(account.id);
       } catch {}
-      res.status(201).json(account);
+      const { password: _pw, ...safeAccount } = account;
+      res.status(201).json(safeAccount);
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: "Invalid account data", details: error.errors });
@@ -1273,12 +1288,24 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts/:id", async (req, res) => {
+  // Current signed-in player. Must be registered BEFORE "/api/accounts/:id",
+  // otherwise Express treats "me" as an account id and returns 404.
+  app.get("/api/accounts/me", authMiddleware, async (req: AuthRequest, res) => {
+    const account = await storage.getAccount(req.user!.id);
+    if (!account) {
+      return res.status(404).json({ error: "Account not found" });
+    }
+    const { password: _pw, ...safeAccount } = account;
+    res.json(safeAccount);
+  });
+
+  app.get("/api/accounts/:id", authMiddleware, async (req: AuthRequest, res) => {
     const account = await storage.getAccount(req.params.id);
     if (!account) {
       return res.status(404).json({ error: "Account not found" });
     }
-    res.json(account);
+    const { password: _pw, ...safeAccount } = account;
+    res.json(safeAccount);
   });
 
   app.patch("/api/accounts/:id/gold", async (req, res) => {
@@ -1307,7 +1334,9 @@ export async function registerRoutes(
     try {
       const schema = z.object({
         stat: z.enum(["Str", "Def", "Spd", "Int", "Luck"]),
-        amount: z.number().int().positive().max(10000),
+        // Packs grant training points on the reference curve (millions at the
+        // top tiers), so a single training request must be able to spend them.
+        amount: z.number().int().positive().max(50_000_000),
       });
       const { stat, amount } = schema.parse(req.body);
       
@@ -1696,6 +1725,7 @@ export async function registerRoutes(
         offlineTrainingStat: stat,
         offlineTrainingStartedAt: new Date(),
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const trainingRoomLevel = (account.baseRoomLevels as any)?.training || 1;
       const xpPerHour = (OFFLINE_TRAINING_XP_PER_HOUR[baseTier] || 5) * trainingRoomLevel;
@@ -1801,6 +1831,7 @@ export async function registerRoutes(
         gold: account.gold - amount,
         vaultGold: currentVault + amount,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedAccount = await storage.getAccount(accountId);
       res.json({ success: true, message: `Deposited ${amount.toLocaleString()} gold into vault.`, account: updatedAccount });
@@ -1827,6 +1858,7 @@ export async function registerRoutes(
         gold: account.gold + amount,
         vaultGold: currentVault - amount,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedAccount = await storage.getAccount(accountId);
       res.json({ success: true, message: `Withdrew ${amount.toLocaleString()} gold from vault.`, account: updatedAccount });
@@ -2002,7 +2034,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts", async (_req, res) => {
+  app.get("/api/accounts", authMiddleware, adminMiddleware, async (_req, res) => {
     const accounts = await storage.getAllAccounts();
     const players = accounts.filter(a => a.role === "player");
     
@@ -2012,7 +2044,7 @@ export async function registerRoutes(
       return { ...p, totalPower };
     }));
     
-    res.json(enrichedPlayers);
+    res.json(enrichedPlayers.map(({ password: _pw, ...safe }) => safe));
   });
 
   app.delete("/api/accounts/:id", async (req, res) => {
@@ -2046,6 +2078,7 @@ export async function registerRoutes(
       const validLocations = ["capital_city", "mountain_caverns", "ancient_ruins", "enchanted_forest", "crystal_lake", "coastal_village", "ruby_mines", "battle_arena"];
       if (!validLocations.includes(location)) return res.status(400).json({ error: "Invalid location" });
       await db.update(accounts).set({ respawnLocation: location }).where(eq(accounts.id, targetAccountId));
+      evictAccountCache(targetAccountId);
       res.json({ success: true, message: `Player teleported to ${location}` });
     } catch (error) {
       res.status(500).json({ error: "Teleport failed" });
@@ -2078,6 +2111,58 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Invalid inventory item", details: error.errors });
       }
       res.status(500).json({ error: "Failed to add to inventory" });
+    }
+  });
+
+  // Server-authoritative gear purchase. The price and the item stats come from
+  // the shared catalog — the client only names the item, so gold can't be forged.
+  app.post("/api/shop/buy", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const { itemId } = z.object({ itemId: z.string().min(1) }).parse(req.body);
+      const { getItemById } = await import("@/lib/items-data");
+      const item = getItemById(itemId);
+      if (!item) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+
+      const accountId = req.user!.id;
+      const price = Math.max(0, Math.floor(item.price || 0));
+
+      // Deduct atomically: the WHERE clause guarantees the player can afford it.
+      const updated = await db.update(accounts)
+        .set({ gold: sql`${accounts.gold} - ${price}` })
+        .where(and(eq(accounts.id, accountId), gte(accounts.gold, price)))
+        .returning({ gold: accounts.gold });
+
+      if (updated.length === 0) {
+        return res.status(400).json({ error: "Not enough gold" });
+      }
+
+      let inventoryItem;
+      try {
+        inventoryItem = await storage.addToInventory({
+          accountId,
+          itemId: item.id!,
+          stats: (item.stats || {}) as any,
+          purchasedAt: new Date(),
+        } as any);
+      } catch (insertError) {
+        // Refund if the item could not be stored.
+        await db.update(accounts)
+          .set({ gold: sql`${accounts.gold} + ${price}` })
+          .where(eq(accounts.id, accountId));
+        throw insertError;
+      }
+
+      recordPurchase(item.id!);
+      evictAccountCache(accountId);
+      res.status(201).json({ item: inventoryItem, gold: updated[0].gold });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid purchase request", details: error.errors });
+      }
+      console.error("Shop purchase error:", error);
+      res.status(500).json({ error: "Failed to purchase item" });
     }
   });
 
@@ -3367,6 +3452,7 @@ export async function registerRoutes(
               lastDeathTime: new Date(),
               deathCount: loser.deathCount + 1,
             }).where(eq(accounts.id, loserId));
+            evictAccountCache(loserId);
             
             const { inventoryItems } = await import("@shared/schema");
             const loserEquipped = loser.equipped as any;
@@ -3388,6 +3474,7 @@ export async function registerRoutes(
               await db.update(accounts).set({
                 gold: winner.gold + goldDropped,
               }).where(eq(accounts.id, winnerId));
+              evictAccountCache(winnerId);
               // Honour Hall: gold milestone from PvP win
               const pvpGoldClaimed = await checkAndClaimOnGold(winner.id, winner.username, winner.race, winner.gold + goldDropped);
               for (const k of pvpGoldClaimed) {
@@ -4096,28 +4183,18 @@ export async function registerRoutes(
   });
 
   // NPC Battle System
-  // Power scaling per floor — 1.5× per floor (each floor is 50% harder than the last).
-  // Calibrated so floors 1-35 are progressively reachable through natural stat training,
-  // and floors 36-50 are post-prestige aspirational content.
-  // Floor 1:  100-150      Floor 5:  759-1139      Floor 10: 5,766-8,650
-  // Floor 15: 43,810-66K   Floor 20: 333K-499K     Floor 25: 2.5M-3.8M
-  // Floor 30: 19.2M-28.8M  Floor 35: 146M-219M     Floor 40: 1.1B-1.6B
-  // Floor 45: 8.3B-12.5B   Floor 50: 63B-95B       (post-prestige endgame)
-  // NPC combat stats = npcPower / 5 (Str), ×0.8 (Def), ×0.7 (Spd), ×0.6 (Int), ×0.3 (Luck)
-  
-  const getNpcPowerRange = (floor: number): { min: number; max: number } => {
-    const base = 100;
-    const mult = 1.5;
-    const maxPow = base * Math.pow(mult, floor);       // 100 × 1.5^floor
-    const minPow = floor === 1 ? base : base * Math.pow(mult, floor - 1);
-    return { min: Math.floor(minPow), max: Math.floor(maxPow) };
-  };
-  
-  const getNpcPower = (floor: number, level: number): number => {
-    const { min, max } = getNpcPowerRange(floor);
-    const progress = (level - 1) / 99; // 0 to 1 over 100 levels
-    return Math.floor(min + (max - min) * progress);
-  };
+  // Difficulty comes from shared/balance.ts: an NPC is a fixed fraction of the
+  // reference player curve at its global level, so the tower stays beatable on
+  // every floor for a player who keeps training — and outgrows anyone who stops.
+  const globalLevelOf = (floor: number, level: number): number => (floor - 1) * 100 + level;
+
+  const getNpcPowerRange = (floor: number): { min: number; max: number } => ({
+    min: npcPower(globalLevelOf(floor, 1), false),
+    max: npcPower(globalLevelOf(floor, 100), true),
+  });
+
+  const getNpcPower = (floor: number, level: number): number =>
+    npcPower(globalLevelOf(floor, level), level === 100);
   
   const bossAbilities = [
     { name: "Earthquake", description: "Deals massive earth damage" },
@@ -4191,15 +4268,7 @@ export async function registerRoutes(
         isBoss,
         bossAbility: isBoss ? getRandomBossAbility(floor) : null,
         immuneElements,
-        stats: isBoss ? {
-          Str: power,
-          Spd: power,
-          Luck: Math.floor(power * 0.5),
-        } : {
-          Str: Math.floor(power * (0.7 + Math.random() * 0.3)),
-          Spd: Math.floor(power * (0.7 + Math.random() * 0.3)),
-          Luck: Math.floor(power * 0.3),
-        },
+        stats: npcStatProfile(globalLevel, isBoss),
       };
       
       res.json(npc);
@@ -4271,7 +4340,7 @@ export async function registerRoutes(
       const globalLevel = (floor - 1) * 100 + level;
       const npcName = level === 100 ? `Floor ${floor} Guardian` : `NPC ${globalLevel}`;
       const isBoss = level === 100;
-      const npcPower = getNpcPower(floor, level);
+      const npcProfile = npcStatProfile(globalLevel, isBoss);
       const npcImmunities = getNpcImmuneElements(globalLevel);
       
       // Check rank requirement for levels over 100
@@ -4381,15 +4450,15 @@ export async function registerRoutes(
         raceBonusDamagePct: towerExtras.raceBonusDamagePct,
       };
       
-      // Build NPC combatant with scaled stats
-      const npcBaseStats = Math.floor(npcPower / 5);
+      // Build NPC combatant from the canonical balance profile
       const npcCombatStats: CombatStats = {
-        Str: npcBaseStats + (isBoss ? 10 : 0),
-        Def: Math.floor(npcBaseStats * 0.8) + (isBoss ? 15 : 0),
-        Spd: Math.floor(npcBaseStats * 0.7),
-        Int: Math.floor(npcBaseStats * 0.6),
-        Luck: Math.floor(npcBaseStats * 0.3),
-        Pot: isBoss ? Math.floor(npcBaseStats * 0.5) : 0,
+        Str: npcProfile.Str,
+        Def: npcProfile.Def,
+        Spd: npcProfile.Spd,
+        Int: npcProfile.Int,
+        Luck: npcProfile.Luck,
+        Pot: npcProfile.Pot,
+        maxHP: npcProfile.maxHP,
       };
       
       const npcCombatant: Combatant = {
@@ -4397,13 +4466,17 @@ export async function registerRoutes(
         name: npcName,
         stats: npcCombatStats,
         immunities: npcImmunities,
+        // Match the rank expected at this floor so crit rates stay symmetric.
+        rank: playerRanks[expectedRankIndex(globalLevel)],
         level: globalLevel,
         isPlayer: false,
       };
       
       // Run V2 combat engine
       const combatResult = await runAutoCombat(playerCombatant, npcCombatant, 20, towerExtras.weaponSpecial, null);
-      const won = combatResult.winner === account.id;
+      // If neither combatant falls within the round limit, the guardian holds the floor.
+      const stalemate = combatResult.finalHP[account.id] > 0 && combatResult.finalHP[npcCombatant.id] > 0;
+      const won = !stalemate && combatResult.winner === account.id;
       let deathPenaltyInfo: { goldLost: number; durabilityDamage: number } | null = null;
       
       console.log(`V2 Battle - ${account.username} vs ${npcName}: ${won ? "WON" : "LOST"} in ${combatResult.rounds.length} rounds`);
@@ -4418,8 +4491,11 @@ export async function registerRoutes(
       if (won) {
         // Calculate rewards based on global level
         // Gold scales with rank (higher ranks earn more per floor) + level × 50 base
+        // Gold follows the shared balance curve, then rank and prestige bonuses.
+        const { getCumulativePrestigeBonus } = await import("@shared/prestige-data");
+        const prestigeGoldBonus = getCumulativePrestigeBonus(account.prestigeLevel || 0).goldBonus;
         rewards = {
-          gold: scaleGoldReward(globalLevel * 50, account.rank),
+          gold: Math.round(scaleGoldReward(battleGold(globalLevel), account.rank) * (1 + prestigeGoldBonus / 100)),
           trainingPoints: globalLevel * 10,
           soulShards: globalLevel * 2,
           petExp: globalLevel * 100,
@@ -4477,6 +4553,9 @@ export async function registerRoutes(
         
         // Update NPC progress separately (sequential - only advance by 1)
         await storage.updateNpcProgress(account.id, newFloor, newLevel);
+
+        // Tower wins feed rank promotion too, so climbing the tower also ranks up
+        await checkAndAutoRankUp(account.id, (account.wins || 0) + 1, newFloor);
       } else {
         const penalty = calculateDeathPenalty(account.gold);
         deathPenaltyInfo = { goldLost: penalty.goldLost, durabilityDamage: penalty.durabilityDamage };
@@ -4488,6 +4567,7 @@ export async function registerRoutes(
           deathCount: account.deathCount + 1,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, account.id));
+        evictAccountCache(account.id);
 
         const { inventoryItems: invTable } = await import("@shared/schema");
         const acctEquipped = account.equipped as any;
@@ -4559,6 +4639,7 @@ export async function registerRoutes(
       const currentCombatLog = (account.combatLog as CombatLogEntry[]) || [];
       const newCombatLog = [...currentCombatLog, combatEntry].slice(-20);
       await db.update(accounts).set({ combatLog: newCombatLog }).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json(result);
     } catch (error) {
@@ -4603,6 +4684,7 @@ export async function registerRoutes(
         soulShards: account.soulShards + (reward.soulShards || 0),
         trainingPoints: account.trainingPoints + (reward.trainingPoints || 0),
       } as any).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json({ streak: newStreak, rewards: reward, alreadyClaimed: false });
     } catch (error) {
@@ -4653,6 +4735,7 @@ export async function registerRoutes(
       const newEnchantments = [...enchantments, { stat, bonus, level: 1 }];
       await db.update(invTable).set({ enchantments: newEnchantments }).where(eq(invTable.id, invItem.id));
       await db.update(accounts).set({ soulShards: account.soulShards - ENCHANT_COST }).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json({ enchantment: { stat, bonus, level: 1 }, totalLevels: totalLevels + 1, cost: ENCHANT_COST, shardsRemaining: account.soulShards - ENCHANT_COST });
     } catch (error) {
@@ -4679,7 +4762,7 @@ export async function registerRoutes(
       
       // Calculate real player power including gear and boosts via unified stat helper
       const currentNpcTotalStats = await getPlayerTotalStats(account.id);
-      let playerPower = currentNpcTotalStats.Str + currentNpcTotalStats.Spd + currentNpcTotalStats.Int + currentNpcTotalStats.Luck + currentNpcTotalStats.Pot;
+      let playerPower = currentNpcTotalStats.Str + currentNpcTotalStats.Def + currentNpcTotalStats.Spd + currentNpcTotalStats.Int + currentNpcTotalStats.Luck + currentNpcTotalStats.Pot;
 
       // Get equipped pet info
       let equippedPet = null;
@@ -4704,9 +4787,9 @@ export async function registerRoutes(
         }
       }
       
-      // Calculate potential rewards for this level
+      // Calculate potential rewards for this level (gold matches the battle payout)
       const potentialRewards = {
-        gold: globalLevel * 50,
+        gold: Math.round(scaleGoldReward(battleGold(globalLevel), account.rank)),
         trainingPoints: globalLevel * 10,
         soulShards: globalLevel * 2,
         petExp: globalLevel * 100,
@@ -4917,15 +5000,113 @@ export async function registerRoutes(
             raidsDefended: entry.raidsDefended,
             rank: idx + 1,
           }));
+      // ── Types the Leaderboards page asks for ──────────────────────────────
+      case "pvp": {
+        const rows = await db.select({
+          accountId: leaderboardEntries.accountId,
+          score: leaderboardEntries.score,
+          username: accounts.username,
+        }).from(leaderboardEntries)
+          .leftJoin(accounts, eq(leaderboardEntries.accountId, accounts.id))
+          .where(eq(leaderboardEntries.type, "pvp"))
+          .orderBy(sql`${leaderboardEntries.score} DESC`)
+          .limit(50);
+        if (rows.length > 0) {
+          return rows.map((r, idx) => ({
+            accountId: r.accountId,
+            username: r.username,
+            value: r.score,
+            rank: idx + 1,
+          }));
+        }
+        // No Elo recorded yet — show battle wins as the standing.
+        return players
+          .sort((a, b) => (b.wins || 0) - (a.wins || 0))
+          .slice(0, 50)
+          .map((acc, idx) => ({ accountId: acc.id, username: acc.username, value: acc.wins || 0, rank: idx + 1 }));
+      }
+      case "guild": {
+        const allGuilds = await storage.getAllGuilds();
+        return allGuilds
+          .sort((a, b) => ((b as any).experience || 0) - ((a as any).experience || 0))
+          .slice(0, 50)
+          .map((guild, idx) => ({
+            guildId: guild.id,
+            guildName: guild.name,
+            value: (guild as any).experience || 0,
+            rank: idx + 1,
+          }));
+      }
+      case "tower":
+        return players
+          .sort((a, b) => {
+            const aGlobal = ((a.npcFloor || 1) - 1) * 100 + (a.npcLevel || 1);
+            const bGlobal = ((b.npcFloor || 1) - 1) * 100 + (b.npcLevel || 1);
+            return bGlobal - aGlobal;
+          })
+          .slice(0, 50)
+          .map((acc, idx) => ({
+            accountId: acc.id,
+            username: acc.username,
+            value: `${acc.npcFloor || 1} · Lv ${acc.npcLevel || 1}`,
+            npcFloor: acc.npcFloor || 1,
+            npcLevel: acc.npcLevel || 1,
+            rank: idx + 1,
+          }));
+      case "gathering": {
+        const rows = await db.select({
+          accountId: inventoryItems.accountId,
+          count: sql<number>`count(*)::int`,
+        }).from(inventoryItems).groupBy(inventoryItems.accountId);
+        const nameById = new Map(players.map(p => [p.id, p.username]));
+        return rows
+          .filter(r => nameById.has(r.accountId))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 50)
+          .map((r, idx) => ({
+            accountId: r.accountId,
+            username: nameById.get(r.accountId),
+            value: r.count,
+            rank: idx + 1,
+          }));
+      }
+      case "seasonal": {
+        const rows = await db.select({
+          accountId: leaderboardEntries.accountId,
+          score: leaderboardEntries.score,
+          username: accounts.username,
+        }).from(leaderboardEntries)
+          .leftJoin(accounts, eq(leaderboardEntries.accountId, accounts.id))
+          .where(eq(leaderboardEntries.type, "seasonal"))
+          .orderBy(sql`${leaderboardEntries.score} DESC`)
+          .limit(50);
+        if (rows.length > 0) {
+          return rows.map((r, idx) => ({
+            accountId: r.accountId,
+            username: r.username,
+            value: r.score,
+            rank: idx + 1,
+          }));
+        }
+        return players
+          .sort((a, b) => (b.wins || 0) - (a.wins || 0))
+          .slice(0, 50)
+          .map((acc, idx) => ({ accountId: acc.id, username: acc.username, value: acc.wins || 0, rank: idx + 1 }));
+      }
       default:
         return [];
     }
   };
 
+  const LEADERBOARD_TYPES = [
+    "wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids",
+    "pvp", "guild", "tower", "gathering", "seasonal",
+  ];
+
   app.get("/api/leaderboards/:type", async (req, res) => {
     try {
       const type = req.params.type;
-      if (!["wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids"].includes(type)) {
+      if (!LEADERBOARD_TYPES.includes(type)) {
         return res.status(400).json({ error: "Invalid leaderboard type" });
       }
 
@@ -4961,7 +5142,7 @@ export async function registerRoutes(
   app.post("/api/admin/leaderboards/:type/refresh", async (req, res) => {
     try {
       const type = req.params.type;
-      if (!["wins", "losses", "npc_progress", "rank", "guild_dungeon", "guild_wins", "pet_arena", "base_raids"].includes(type)) {
+      if (!LEADERBOARD_TYPES.includes(type)) {
         return res.status(400).json({ error: "Invalid leaderboard type" });
       }
 
@@ -7539,6 +7720,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRaceActive: skillId,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, equippedActive: skillId, skillName: skill.name });
     } catch (error) {
@@ -7578,6 +7760,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRacePassive: skillId,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, equippedPassive: skillId, skillName: skill.name });
     } catch (error) {
@@ -7596,6 +7779,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRaceActive: null,
       }).where(eq(accounts.id, req.params.accountId));
+      evictAccountCache(req.params.accountId);
 
       res.json({ success: true });
     } catch (error) {
@@ -7613,6 +7797,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRacePassive: null,
       }).where(eq(accounts.id, req.params.accountId));
+      evictAccountCache(req.params.accountId);
 
       res.json({ success: true });
     } catch (error) {
@@ -7650,6 +7835,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         customSkillNames: customNames,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, skillId, newName, message: `Skill renamed to "${newName}"` });
     } catch (error) {
@@ -9091,6 +9277,7 @@ export async function registerRoutes(
       }
       
       await db.update(accounts).set({ storyCheckpoint: checkpoint }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       res.json({ success: true, checkpoint });
     } catch (error) {
@@ -10226,6 +10413,7 @@ export async function registerRoutes(
       let baitBonus = 0;
       if (useBait && ((account as any).bait || 0) > 0) {
         await db.update(accounts).set({ bait: (account as any).bait - 1 }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         baitBonus = 10;
       }
 
@@ -10272,6 +10460,7 @@ export async function registerRoutes(
         dailyFishCaught: dailyFishCaught + 1,
         lastFishingReset: lastFishingReset,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       // Valorpedia: discover the fish that was caught
       const fishVpId = FISH_NAME_TO_VALORPEDIA_ID[fishTemplate.name];
@@ -10360,6 +10549,7 @@ export async function registerRoutes(
       const sellPrice = FISH_SELL_PRICES[fishToSell.rarity] || 50;
       await db.delete(fish).where(eq(fish.id, fishId));
       await db.update(accounts).set({ gold: account.gold + sellPrice }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, goldEarned: sellPrice, fishName: fishToSell.name, rarity: fishToSell.rarity });
     } catch (error) {
@@ -10423,6 +10613,7 @@ export async function registerRoutes(
         dailyPetFeedGain: dailyPetFeedGain + statGain,
         lastPetFeedReset: lastPetFeedReset,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       const updatedPet = await storage.getPet(pet.id);
       res.json({
@@ -10494,6 +10685,7 @@ export async function registerRoutes(
 
       await db.delete(fish).where(eq(fish.id, fishId));
       await db.update(accounts).set({ gold: account.gold - recipe.cost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedPet = await storage.getPet(pet.id);
       res.json({
@@ -10529,6 +10721,7 @@ export async function registerRoutes(
 
       await db.update(petsTable).set({ isFainted: false }).where(eq(petsTable.id, req.params.petId));
       await db.update(accounts).set({ gold: account.gold - PET_REVIVE_CONSUMABLE_COST }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: `${pet.name} has been revived with a consumable!`, goldSpent: PET_REVIVE_CONSUMABLE_COST });
     } catch (error) {
@@ -10839,6 +11032,7 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Not enough energy to gather", required: ENERGY_COSTS.gathering, current: currentEnergy, maxEnergy: maxEn });
       }
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       const gatherableZonesMap: Record<string, { resources: { type: string; chance: number; minAmount: number; maxAmount: number }[] }> = {
         mountain_caverns: { resources: [{ type: "ore", chance: 0.6, minAmount: 1, maxAmount: 5 }, { type: "gems", chance: 0.2, minAmount: 1, maxAmount: 2 }] },
@@ -11030,10 +11224,10 @@ export async function registerRoutes(
         });
       }
       
-      const enemyPower = floor * 10 + level;
+      const enemyPower = npcPower((floor - 1) * 100 + level, level === 100);
       const totalPlayerStats = await getPlayerTotalStats(account.id);
       const playerPower = Object.values(totalPlayerStats).reduce((a, b) => a + b, 0);
-      const won = playerPower >= enemyPower * 0.8 || Math.random() > 0.3;
+      const won = playerPower >= enemyPower;
       
       if (!won) {
         return res.json({
@@ -11074,6 +11268,7 @@ export async function registerRoutes(
         npcFloor: newFloor,
         npcLevel: newLevel,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       // Check trophies after tower progress
       await checkAndGrantTrophies(req.params.id);
@@ -11223,6 +11418,7 @@ export async function registerRoutes(
         participant.alive = false;
         const goldLost = Math.floor(account.gold * HELL_ZONE_CONFIG.deathTax);
         await db.update(accounts).set({ gold: sql`GREATEST(0, ${accounts.gold} - ${goldLost})` }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         
         await storage.createActivityFeed({
           type: "hell_zone_death",
@@ -11242,6 +11438,7 @@ export async function registerRoutes(
       participant.kills++;
       const goldEarned = enemy.goldDrop;
       await db.update(accounts).set({ gold: sql`${accounts.gold} + ${goldEarned}` }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       let mythicDrop = null;
       if (Math.random() < HELL_ZONE_CONFIG.mythicDropChance * (enemy.isBoss ? 10 : 1)) {
@@ -12109,6 +12306,7 @@ export async function registerRoutes(
         energy: 50,
         maxEnergy: 50,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const { playerTitles } = await import("@shared/schema");
       if (heritageTitle) {
@@ -12542,10 +12740,12 @@ export async function registerRoutes(
           gold: sql`${accounts.gold} + ${enemy.rewards.gold}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         if (enemy.rewards.rubies > 0) {
           await db.update(accounts).set({
             rubies: sql`${accounts.rubies} + ${enemy.rewards.rubies}`,
           }).where(eq(accounts.id, accountId));
+          evictAccountCache(accountId);
         }
 
         // Valorpedia: discover zone and monster on victory (normalize dashes → underscores)
@@ -12687,6 +12887,7 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Not enough energy to gather", required: ENERGY_COSTS.gathering, current: currentEnergy, maxEnergy: maxEn });
       }
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const zoneResources = ZONE_RESOURCES[zoneId];
       if (!zoneResources) {
@@ -13106,236 +13307,221 @@ export async function registerRoutes(
     });
   });
 
-  // ===== $VALOR SHOP BUNDLES =====
-  const VALOR_BUNDLES = [
-    { id: "tiny_adventurer", name: "Tiny Adventurer Pack", priceUSD: 0.99, contents: { gold: 10000, trainingPoints: 100, soulGins: 5 } },
-    { id: "mini_hatchling", name: "Mini Hatchling Pack", priceUSD: 0.99, contents: { petEggs: 1, soulGins: 5, bait: 1 } },
-    { id: "gold_tp_stack", name: "Gold & TP Stack", priceUSD: 2.99, contents: { gold: 50000, trainingPoints: 500 } },
-    { id: "soul_beak_cache", name: "Soul & Beak Cache", priceUSD: 2.99, contents: { soulGins: 50, beakCoins: 20, petEggs: 1 } },
-    { id: "adventurer_starter", name: "Adventurer's Starter Pack", priceUSD: 4.99, contents: { gold: 100000, trainingPoints: 1000, soulGins: 50, beakCoins: 25, skins: 1, petEggs: 1 } },
-    { id: "style_pack", name: "Style Pack (Cosmetics)", priceUSD: 4.99, contents: { epicSkins: 1, rareSkins: 1 } },
-    { id: "hatchling_pack", name: "Hatchling Pack (Pets)", priceUSD: 4.99, contents: { rarePetEggs: 2, soulGins: 100, beakCoins: 50 } },
-    { id: "champion_loot", name: "Champion's Loot Crate", priceUSD: 9.99, contents: { gold: 250000, trainingPoints: 2500, soulGins: 150, beakCoins: 75, bait: 25, rareSkins: 1, rarePetEggs: 1, runes: 5 } },
-    { id: "legendary_look", name: "Legendary Look Pack", priceUSD: 14.99, contents: { epicSkins: 3, mythicSkins: 1, mountSkins: 1 } },
-    { id: "rune_bait_kit", name: "Rune & Bait Kit", priceUSD: 14.99, contents: { runes: 10, bait: 50, soulGins: 100 } },
-    { id: "legend_treasure", name: "Legend's Treasure Chest", priceUSD: 19.99, contents: { gold: 500000, trainingPoints: 5000, soulGins: 500, beakCoins: 200, bait: 50, rareSkins: 2, epicPetEggs: 1, craftingMats: 10, runes: 10, mysticShards: 1 } },
-    { id: "mythic_bond", name: "Mythic Bond Pack", priceUSD: 24.99, contents: { mythicPetEggs: 1, soulGins: 500, epicPetSkins: 1, petBondBoost24h: true } },
-    { id: "valor_hero", name: "Valor Hero Bundle", priceUSD: 49.99, contents: { gold: 1500000, trainingPoints: 15000, soulGins: 1500, beakCoins: 500, bait: 100, epicSkins: 3, mythicPetEggs: 1, eliteRecipe: 1, runes: 25, heroAura7d: true } },
-    { id: "conqueror_legacy", name: "Conqueror's Legacy", priceUSD: 99.99, contents: { gold: 3000000, trainingPoints: 30000, soulGins: 5000, beakCoins: 1000, bait: 250, epicSkins: 5, mythicPetEggs: 2, eliteRecipe: 1, runes: 50, mysticShards: 2, conquerorBanner: true, petBondBoost48h: true } },
-  ];
-
+  // ===== $VALOR SHOP =====
+  // The catalog lives in @shared/valor-shop so the UI and the grants can't drift.
   app.get("/api/valor-shop/bundles", (_req, res) => {
-    res.json({ bundles: VALOR_BUNDLES });
+    res.json({
+      packs: VALOR_SHOP_PACKS.map((pack) => ({ ...pack, contents: valorPackContents(pack) })),
+    });
   });
 
-  app.post("/api/valor-shop/purchase", async (req, res) => {
+  app.post("/api/valor-shop/purchase", authMiddleware, async (req: AuthRequest, res) => {
+    let body: { packId: string };
     try {
-      const { accountId, bundleId } = req.body;
-      const bundle = VALOR_BUNDLES.find(b => b.id === bundleId);
-      if (!bundle) {
-        return res.status(404).json({ error: "Bundle not found" });
+      body = z.object({ packId: z.string().min(1) }).parse(req.body ?? {});
+    } catch {
+      return res.status(400).json({ error: "Invalid purchase request" });
+    }
+
+    const pack = getValorPack(body.packId);
+    if (!pack) {
+      return res.status(404).json({ error: "Pack not found" });
+    }
+
+    const accountId = req.user!.id;
+
+    // Guild packs deposit into a guild bank — without a guild there is nothing
+    // to deposit into, and the gold must not leak into a personal purse.
+    if (pack.items.some((item) => item.kind === "guildGold")) {
+      const membership = await storage.getGuildMember(accountId);
+      if (!membership) {
+        return res.status(400).json({ error: "Join a guild before purchasing guild packs" });
       }
-      
+    }
+
+    // Deduct atomically so two purchases can never overdraw the balance.
+    const [spent] = await db.update(accounts)
+      .set({ valorTokens: sql`${accounts.valorTokens} - ${pack.priceValor}` })
+      .where(and(eq(accounts.id, accountId), gte(accounts.valorTokens, pack.priceValor)))
+      .returning({ valorTokens: accounts.valorTokens });
+
+    if (!spent) {
+      const current = await storage.getAccount(accountId);
+      return res.status(400).json({
+        error: "Insufficient $Valor tokens",
+        required: pack.priceValor,
+        current: current?.valorTokens || 0,
+      });
+    }
+    evictAccountCache(accountId);
+
+    try {
       const account = await storage.getAccount(accountId);
-      if (!account) {
-        return res.status(404).json({ error: "Account not found" });
-      }
-      
-      // Calculate cost in valor tokens (1 $Valor token = $1 USD)
-      const valorCost = Math.ceil(bundle.priceUSD);
-      const currentValor = account.valorTokens || 0;
-      
-      if (currentValor < valorCost) {
-        return res.status(400).json({ 
-          error: "Insufficient $Valor tokens", 
-          required: valorCost, 
-          current: currentValor 
-        });
-      }
-      
-      const contents = bundle.contents as any;
-      const updates: any = {
-        valorTokens: currentValor - valorCost, // Deduct valor tokens
-      };
+      if (!account) throw new Error("Account not found");
+
+      const updates: Record<string, any> = {};
       const grantedItems: string[] = [];
-      
-      // Currency rewards
-      if (contents.gold) {
-        updates.gold = (account.gold || 0) + contents.gold;
-        grantedItems.push(`${contents.gold.toLocaleString()} Gold`);
-      }
-      if (contents.trainingPoints) {
-        updates.trainingPoints = (account.trainingPoints || 0) + contents.trainingPoints;
-        grantedItems.push(`${contents.trainingPoints} Training Points`);
-      }
-      if (contents.soulGins) {
-        updates.soulGins = (account.soulGins || 0) + contents.soulGins;
-        grantedItems.push(`${contents.soulGins} Soul Gins`);
-      }
-      if (contents.beakCoins) {
-        updates.beakCoins = (account.beakCoins || 0) + contents.beakCoins;
-        grantedItems.push(`${contents.beakCoins} Beak Coins`);
-      }
-      if (contents.runes) {
-        updates.runes = (account.runes || 0) + contents.runes;
-        grantedItems.push(`${contents.runes} Runes`);
-      }
-      if (contents.bait) {
-        updates.bait = (account.bait || 0) + contents.bait;
-        grantedItems.push(`${contents.bait} Fishing Bait`);
-      }
-      if (contents.craftingMats) {
-        updates.craftingMats = (account.craftingMats || 0) + contents.craftingMats;
-        grantedItems.push(`${contents.craftingMats} Crafting Materials`);
-      }
-      if (contents.mysticShards) {
-        updates.mysticShards = (account.mysticShards || 0) + contents.mysticShards;
-        grantedItems.push(`${contents.mysticShards} Mystic Shards`);
-      }
-      
-      // Pet Eggs - Auto-hatch into pets immediately
-      const hatchEggs = async (count: number, eggType: string) => {
-        const tierChances: Record<string, Record<string, number>> = {
-          basic: { common: 0.5, uncommon: 0.35, rare: 0.12, epic: 0.03 },
-          rare: { common: 0.1, uncommon: 0.4, rare: 0.35, epic: 0.15 },
-          epic: { common: 0, uncommon: 0.1, rare: 0.5, epic: 0.4 },
-          mythic: { common: 0, uncommon: 0, rare: 0.2, epic: 0.5, mythic: 0.3 },
-        };
-        const chances = tierChances[eggType] || tierChances.basic;
-        const elements = Object.keys(PET_NAMES_BY_ELEMENT);
-        const tierMultipliers: Record<string, number> = { common: 1, uncommon: 1.5, rare: 2, epic: 3, mythic: 5 };
-        
-        for (let i = 0; i < count; i++) {
-          const roll = Math.random();
-          let tier = "common";
-          let cumulative = 0;
-          for (const [t, chance] of Object.entries(chances)) {
-            cumulative += chance;
-            if (roll < cumulative) { tier = t; break; }
-          }
-          
-          const element = elements[Math.floor(Math.random() * elements.length)] as keyof typeof PET_NAMES_BY_ELEMENT;
-          const names = PET_NAMES_BY_ELEMENT[element];
-          const name = names[Math.floor(Math.random() * names.length)];
-          const mult = tierMultipliers[tier] || 1;
-          
-          await storage.createPet({
-            accountId,
-            name,
-            tier: "egg",
-            element: element as any,
-            elements: [element] as any,
-            stats: {
-              Str: Math.floor((1 + Math.random() * 2) * mult),
-              Spd: Math.floor((1 + Math.random() * 2) * mult),
-              Luck: Math.floor((1 + Math.random() * 2) * mult),
-              ElementalPower: Math.floor((1 + Math.random() * 2) * mult),
-            },
-            exp: 0,
-            bondLevel: 1,
-            skin: "default",
-          });
-          recordValorpediaDiscovery(accountId, "pets", (element as string).toLowerCase());
-          grantedItems.push(`${tier} ${element} pet: ${name}`);
-        }
+      const bump = (field: string, amount: number) => {
+        const base = updates[field] !== undefined ? updates[field] : ((account as any)[field] || 0);
+        updates[field] = base + amount;
       };
-      
-      if (contents.petEggs) {
-        await hatchEggs(contents.petEggs, "basic");
-      }
-      if (contents.rarePetEggs) {
-        await hatchEggs(contents.rarePetEggs, "rare");
-      }
-      if (contents.epicPetEggs) {
-        await hatchEggs(contents.epicPetEggs, "epic");
-      }
-      if (contents.mythicPetEggs) {
-        await hatchEggs(contents.mythicPetEggs, "mythic");
-      }
-      
-      // Skin Tickets
-      if (contents.skins) {
-        updates.skinTickets = (account.skinTickets || 0) + contents.skins;
-        grantedItems.push(`${contents.skins} Skin Ticket(s)`);
-      }
-      if (contents.rareSkins) {
-        updates.rareSkinTickets = (account.rareSkinTickets || 0) + contents.rareSkins;
-        grantedItems.push(`${contents.rareSkins} Rare Skin Ticket(s)`);
-      }
-      if (contents.epicSkins) {
-        updates.epicSkinTickets = (account.epicSkinTickets || 0) + contents.epicSkins;
-        grantedItems.push(`${contents.epicSkins} Epic Skin Ticket(s)`);
-      }
-      if (contents.mythicSkins) {
-        updates.mythicSkinTickets = (account.mythicSkinTickets || 0) + contents.mythicSkins;
-        grantedItems.push(`${contents.mythicSkins} Mythic Skin Ticket(s)`);
-      }
-      
-      // Temporary Buffs (VIP, Hero Aura, Pet Bond Boost)
-      const activeBuffs = [...(account.activeBuffs || [])];
-      const now = new Date();
-      
-      if (contents.heroAura7d) {
-        const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "hero_aura", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Hero Aura (7 days)");
-      }
-      if (contents.petBondBoost24h) {
-        const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "pet_bond_boost", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Pet Bond Boost (24 hours)");
-      }
-      if (contents.petBondBoost48h) {
-        const expiresAt = new Date(now.getTime() + 48 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "pet_bond_boost", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Pet Bond Boost (48 hours)");
-      }
-      if (contents.conquerorBanner) {
-        const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "conqueror_banner", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Conqueror Banner (30 days)");
-      }
-      
-      if (activeBuffs.length > (account.activeBuffs || []).length) {
-        updates.activeBuffs = activeBuffs;
-      }
-      
-      // VIP Status (30 days from purchase or current expiration)
-      if (contents.vipStatus30d) {
-        const currentVip = account.vipUntil ? new Date(account.vipUntil) : now;
-        const baseDate = currentVip > now ? currentVip : now;
-        updates.vipUntil = new Date(baseDate.getTime() + 30 * 24 * 60 * 60 * 1000);
-        grantedItems.push("VIP Status (30 days)");
-      }
-      
-      // Unlock specific skins
-      if (contents.mountSkins || contents.epicPetSkins) {
-        const unlockedSkins = [...(account.unlockedSkins || [])];
-        if (contents.mountSkins) {
-          unlockedSkins.push("random_mount_skin_" + Date.now());
-          grantedItems.push(`${contents.mountSkins} Mount Skin(s)`);
+
+      for (const item of pack.items) {
+        switch (item.kind) {
+          case "gold":
+          case "trainingPoints":
+          case "soulGins":
+          case "beakCoins":
+          case "runes":
+          case "bait":
+          case "craftingMats":
+          case "mysticShards":
+          case "soulShards":
+          case "rubies":
+          case "unityCoins":
+          case "reviveTokens":
+            bump(item.kind, item.amount);
+            grantedItems.push(valorItemLabel(item));
+            break;
+
+          case "skinTickets": {
+            const field = item.rarity === "mythic" ? "mythicSkinTickets"
+              : item.rarity === "epic" ? "epicSkinTickets"
+              : item.rarity === "rare" ? "rareSkinTickets"
+              : "skinTickets";
+            bump(field, item.amount);
+            grantedItems.push(valorItemLabel(item));
+            break;
+          }
+
+          case "gear": {
+            const { ALL_ITEMS } = await import("@/lib/items-data");
+            const pool = ALL_ITEMS.filter((entry) => entry.tier === item.tier);
+            if (pool.length === 0) throw new Error(`No ${item.tier} items in the catalog`);
+            for (let n = 0; n < item.amount; n++) {
+              const gear = pool[Math.floor(Math.random() * pool.length)];
+              await storage.addToInventory({
+                accountId,
+                itemId: gear.id,
+                stats: (gear.stats || {}) as any,
+                purchasedAt: new Date(),
+              } as any);
+              grantedItems.push(gear.name || valorItemLabel(item));
+            }
+            break;
+          }
+
+          case "petEgg": {
+            const tierChances: Record<string, Record<string, number>> = {
+              basic: { common: 0.5, uncommon: 0.35, rare: 0.12, epic: 0.03 },
+              rare: { common: 0.1, uncommon: 0.4, rare: 0.35, epic: 0.15 },
+              epic: { common: 0, uncommon: 0.1, rare: 0.5, epic: 0.4 },
+              mythic: { common: 0, uncommon: 0, rare: 0.2, epic: 0.5, mythic: 0.3 },
+            };
+            const chances = tierChances[item.egg];
+            const elements = Object.keys(PET_NAMES_BY_ELEMENT);
+            const tierMultipliers: Record<string, number> = { common: 1, uncommon: 1.5, rare: 2, epic: 3, mythic: 5 };
+
+            for (let n = 0; n < item.amount; n++) {
+              const roll = Math.random();
+              let tier = "common";
+              let cumulative = 0;
+              for (const [t, chance] of Object.entries(chances)) {
+                cumulative += chance;
+                if (roll < cumulative) { tier = t; break; }
+              }
+
+              const element = elements[Math.floor(Math.random() * elements.length)] as keyof typeof PET_NAMES_BY_ELEMENT;
+              const names = PET_NAMES_BY_ELEMENT[element];
+              const name = names[Math.floor(Math.random() * names.length)];
+              const mult = tierMultipliers[tier] || 1;
+
+              await storage.createPet({
+                accountId,
+                name,
+                tier: "egg",
+                element: element as any,
+                elements: [element] as any,
+                stats: {
+                  Str: Math.floor((1 + Math.random() * 2) * mult),
+                  Spd: Math.floor((1 + Math.random() * 2) * mult),
+                  Luck: Math.floor((1 + Math.random() * 2) * mult),
+                  ElementalPower: Math.floor((1 + Math.random() * 2) * mult),
+                },
+                exp: 0,
+                bondLevel: 1,
+                skin: "default",
+              } as any);
+              recordValorpediaDiscovery(accountId, "pets", (element as string).toLowerCase());
+              grantedItems.push(`${tier} ${element} pet: ${name}`);
+            }
+            break;
+          }
+
+          case "skin": {
+            const owned = new Set<string>(updates.unlockedSkins || account.unlockedSkins || []);
+            const fullSkinId = `${item.category}_${item.skinId}`;
+            if (owned.has(fullSkinId)) {
+              grantedItems.push(`${item.name} Skin (already owned)`);
+            } else {
+              owned.add(fullSkinId);
+              updates.unlockedSkins = Array.from(owned);
+              grantedItems.push(`${item.name} Skin`);
+            }
+            break;
+          }
+
+          case "title": {
+            const { playerTitles: ptTable } = await import("@shared/schema");
+            const [existingTitle] = await db.select().from(ptTable)
+              .where(and(eq(ptTable.accountId, accountId), eq(ptTable.titleId, item.titleId)));
+            if (existingTitle) {
+              grantedItems.push(`Title: ${item.name} (already owned)`);
+            } else {
+              await db.insert(ptTable).values({
+                accountId,
+                titleId: item.titleId,
+                category: "event",
+                name: item.name,
+              });
+              grantedItems.push(`Title: ${item.name}`);
+            }
+            break;
+          }
+
+          case "guildGold": {
+            const member = await storage.getGuildMember(accountId);
+            const guild = member ? await storage.getGuild(member.guildId) : undefined;
+            if (!guild) throw new Error("Guild not found for guild deposit");
+            await db.update(guildsTable)
+              .set({ bank: { ...guild.bank, gold: (guild.bank?.gold || 0) + item.amount } })
+              .where(eq(guildsTable.id, guild.id));
+            grantedItems.push(`${item.amount.toLocaleString()} Gold to ${guild.name}'s bank`);
+            break;
+          }
+
+          case "vipDays": {
+            const now = new Date();
+            const currentVip = account.vipUntil ? new Date(account.vipUntil) : now;
+            const baseDate = currentVip > now ? currentVip : now;
+            updates.vipUntil = new Date(baseDate.getTime() + item.days * 24 * 60 * 60 * 1000);
+            grantedItems.push(`VIP Status (${item.days} days)`);
+            break;
+          }
         }
-        if (contents.epicPetSkins) {
-          unlockedSkins.push("random_epic_pet_skin_" + Date.now());
-          grantedItems.push(`${contents.epicPetSkins} Epic Pet Skin(s)`);
-        }
-        updates.unlockedSkins = unlockedSkins;
       }
-      
-      // Special items just get noted
-      if (contents.eliteRecipe) {
-        grantedItems.push(`${contents.eliteRecipe} Elite Recipe(s)`);
+
+      if (Object.keys(updates).length > 0) {
+        await storage.updateAccount(accountId, updates as any);
       }
-      
-      await storage.updateAccount(accountId, updates);
-      
+
       await storage.createActivityFeed({
         type: "shop_purchase",
-        message: `${account.username} purchased ${bundle.name}!`,
-        metadata: { bundleId, grantedItems },
+        message: `${account.username} purchased ${pack.name} for ${pack.priceValor.toLocaleString()} $Valor!`,
+        metadata: { packId: pack.id, grantedItems },
       });
 
-      // Honour Hall: First valor token spend
+      // Honour Hall: first valor token spend
       const valorClaimed = await checkAndClaimOnValorSpend(accountId, account.username, account.race);
       if (valorClaimed.length > 0) {
         broadcastToAllPlayers("serverAchievement", {
@@ -13351,7 +13537,7 @@ export async function registerRoutes(
       }
 
       // Honour Hall: gold milestone (if gold was granted)
-      if (contents.gold) {
+      if (pack.items.some((item) => item.kind === "gold")) {
         const updatedAccount = await storage.getAccount(accountId);
         if (updatedAccount) {
           const goldClaimed = await checkAndClaimOnGold(accountId, updatedAccount.username, updatedAccount.race, updatedAccount.gold || 0);
@@ -13369,10 +13555,21 @@ export async function registerRoutes(
           }
         }
       }
-      
-      res.json({ success: true, bundle: bundle.name, grantedItems });
+
+      res.json({
+        success: true,
+        pack: pack.name,
+        grantedItems,
+        valorTokens: spent.valorTokens,
+      });
     } catch (error) {
-      res.status(500).json({ error: "Failed to process purchase" });
+      console.error("Valor shop purchase error:", error);
+      // Refund so a failed grant never costs the player $Valor.
+      await db.update(accounts)
+        .set({ valorTokens: sql`${accounts.valorTokens} + ${pack.priceValor}` })
+        .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
+      res.status(500).json({ error: "Purchase failed — your $Valor has been refunded" });
     }
   });
 
@@ -14891,6 +15088,7 @@ export async function registerRoutes(
           maxEnergy,
           lastEnergyUpdate,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
 
       res.json({
@@ -14933,6 +15131,7 @@ export async function registerRoutes(
       const rep: Record<string, number> = ((account as any).reputationData as Record<string, number>) || {};
       rep[faction] = Math.min(100, (rep[faction] || 0) + (amount || 5));
       await db.update(accounts).set({ reputationData: rep } as any).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       res.json({ success: true, reputation: rep });
     } catch (error) {
       res.status(500).json({ error: "Failed to gain reputation" });
@@ -14961,6 +15160,7 @@ export async function registerRoutes(
         maxEnergy,
         lastEnergyUpdate: new Date(),
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
 
       res.json({
         success: true,
@@ -15250,6 +15450,7 @@ export async function registerRoutes(
           petExp: sql`${accounts.petExp} + ${rewards.petExp}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
 
         // Valorpedia: discover the zone and defeated monster (normalize dashes → underscores)
         recordValorpediaDiscovery(accountId, "zones", req.params.zoneId.replace(/-/g, "_"));
@@ -15266,6 +15467,7 @@ export async function registerRoutes(
           weaknessDebuffExpires: penalty.weaknessDebuffExpires,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
 
       await db.update(monsterSpawnLog).set({
@@ -15310,6 +15512,7 @@ export async function registerRoutes(
           if (bonusGold > 0) {
             rewards.gold += bonusGold;
             await db.update(accounts).set({ gold: sql`${accounts.gold} + ${bonusGold}` }).where(eq(accounts.id, accountId));
+            evictAccountCache(accountId);
           }
         }
       }
@@ -15555,6 +15758,7 @@ export async function registerRoutes(
           rubies: sql`${accounts.rubies} + ${rewards.rubies}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
 
         const newDefeatCount = defeatCount + 1;
         await db.insert(zoneNpcProgress).values({
@@ -15577,6 +15781,7 @@ export async function registerRoutes(
         await db.update(accounts).set({
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
 
       res.json({
@@ -15786,6 +15991,7 @@ export async function registerRoutes(
       }
 
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const playerLuck = (account.stats as any)?.Luck || 10;
 
@@ -16175,6 +16381,7 @@ export async function registerRoutes(
         soulShards: sql`${accounts.soulShards} + ${scaledShards}`,
         lastCombatTime: new Date(),
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       let rareItemDropped: string | null = null;
       if (isBossFloor && rewards.rareItemId && Math.random() < rewards.rareItemChance) {
@@ -16515,12 +16722,14 @@ export async function registerRoutes(
         await db.update(accounts).set({
           gold: sql`${accounts.gold} + ${goldReward}`,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
       if (milestone.rewards.rubies) {
         rubiesReward = milestone.rewards.rubies;
         await db.update(accounts).set({
           rubies: sql`${accounts.rubies} + ${rubiesReward}`,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
       if (milestone.rewards.title) {
         await db.insert(playerTitles).values({
@@ -16659,6 +16868,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         gold: sql`${accounts.gold} + ${rewardGold}`,
       }).where(eq(accounts.id, pet.accountId));
+      evictAccountCache(pet.accountId);
 
       const { pets } = await import("@shared/schema");
       await db.update(pets).set({
@@ -16715,6 +16925,7 @@ export async function registerRoutes(
           soulShards: sql`${accounts.soulShards} + ${PER_ATTACK_SOUL_SHARDS}`,
         })
         .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedBoss = await db.select().from(worldBosses).where(eq(worldBosses.id, boss.id)).limit(1);
       const bossDefeated = updatedBoss[0]?.status === "defeated";
@@ -16840,6 +17051,7 @@ export async function registerRoutes(
       await db.update(accounts)
         .set({ [fieldToUpdate]: sql`${accounts[fieldToUpdate as keyof typeof accounts]} + 1` })
         .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.status(201).json(newShard);
     } catch (error) {
@@ -17022,6 +17234,7 @@ export async function registerRoutes(
           }
         }
         await db.update(accounts).set({ currentSessionId: null }).where(eq(accounts.id, req.user.id));
+        evictAccountCache(req.user.id);
         activeSessions.delete(req.user.id);
       }
       res.clearCookie(COOKIE_NAME);
@@ -17838,6 +18051,7 @@ export async function registerRoutes(
               gold: sql`${accounts.gold} + ${quest.rewardGold * rewardMultiplier}`
             })
             .where(eq(accounts.id, contributor.accountId));
+          evictAccountCache(contributor.accountId);
           
           // Update Unity Quest contribution tracking in account
           const [acc] = await db.select().from(accounts).where(eq(accounts.id, contributor.accountId)).limit(1);
@@ -17847,6 +18061,7 @@ export async function registerRoutes(
           await db.update(accounts)
             .set({ unityQuestContributions: contributions })
             .where(eq(accounts.id, contributor.accountId));
+          evictAccountCache(contributor.accountId);
         }
 
         // Add Guild EXP
@@ -18396,6 +18611,7 @@ export async function registerRoutes(
         : item;
 
       await db.update(accounts).set({ rubies: rubies - item.rubyPrice } as any).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       await storage.addToInventory({ accountId, name: inventoryItem.name, type: inventoryItem.type, tier: inventoryItem.tier, stats: inventoryItem.stats, special: inventoryItem.special || "", id: `${inventoryItem.id}-${Date.now()}` } as any);
 
       // Honour Hall: item tier purchase
@@ -18472,6 +18688,7 @@ export async function registerRoutes(
       if (target.id === accountId) return res.status(400).json({ error: "Cannot place bounty on yourself" });
 
       await db.update(accounts).set({ gold: (placer.gold || 0) - goldReward }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
       const [bounty] = await db.insert(bounties).values({ placedBy: accountId, targetId: target.id, goldReward, reason: reason || null, expiresAt, status: "active" }).returning();
       res.json({ success: true, bounty });
@@ -18498,6 +18715,7 @@ export async function registerRoutes(
       if (!claimer) return res.status(404).json({ error: "Claimer not found" });
       await db.update(bounties).set({ status: "claimed", claimedBy: claimerId, claimedAt: new Date() }).where(eq(bounties.id, req.params.id));
       await db.update(accounts).set({ gold: (claimer.gold || 0) + bounty.goldReward }).where(eq(accounts.id, claimerId));
+      evictAccountCache(claimerId);
       res.json({ success: true, goldReward: bounty.goldReward, message: "Bounty claimed!" });
     } catch (error) {
       res.status(500).json({ error: "Failed to claim bounty" });
@@ -18517,6 +18735,7 @@ export async function registerRoutes(
       if (placer) {
         const refund = Math.floor(bounty.goldReward * 0.5);
         await db.update(accounts).set({ gold: (placer.gold || 0) + refund }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
       await db.update(bounties).set({ status: "cancelled" }).where(eq(bounties.id, req.params.id));
       res.json({ success: true, message: "Bounty cancelled. 50% gold refunded." });
@@ -19559,7 +19778,6 @@ export async function registerRoutes(
   app.get("/api/pcg/quest-board", async (req, res) => {
     try {
       const accountId = req.query.accountId as string;
-      const seed = parseInt(req.query.seed as string) || Date.now();
       if (!accountId) return res.status(400).json({ error: "accountId required" });
       const account = await storage.getAccount(accountId);
       if (!account) return res.status(404).json({ error: "Not found" });
@@ -19576,8 +19794,33 @@ export async function registerRoutes(
         baseTier: (account as any).baseTier ?? 1,
         prestigeLevel: (account as any).prestigeLevel ?? 0,
       };
-      const quests = generateQuestBoard(acctForPcg, 6, seed);
-      res.json({ quests });
+      // Daily quests reset at 00:00 UTC; weekly quests reset Monday 00:00 UTC.
+      // Each period uses a deterministic seed, so every player sees the same board all day/week.
+      const now = new Date();
+      const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const weekStart = dayStart - ((now.getUTCDay() + 6) % 7) * 86400000;
+      const dailySeed = Math.floor(dayStart / 86400000);
+      const weeklySeed = Math.floor(weekStart / (7 * 86400000)) + 9001;
+
+      const dailyQuests = generateQuestBoard(acctForPcg, 4, dailySeed).map((q: any) => ({
+        ...q,
+        id: `daily_${q.id}`,
+        cadence: "daily",
+        cadenceEndsAt: new Date(dayStart + 86400000).toISOString(),
+      }));
+      // Keep weekly titles distinct from the daily set so one attempt-per-period checks never collide
+      const dailyTitles = new Set(dailyQuests.map((q: any) => q.title));
+      const weeklyQuests = generateQuestBoard(acctForPcg, 4, weeklySeed)
+        .filter((q: any) => !dailyTitles.has(q.title))
+        .slice(0, 2)
+        .map((q: any) => ({
+          ...q,
+          id: `weekly_${q.id}`,
+          cadence: "weekly",
+          cadenceEndsAt: new Date(weekStart + 7 * 86400000).toISOString(),
+        }));
+
+      res.json({ quests: [...dailyQuests, ...weeklyQuests] });
     } catch (e) {
       console.error("PCG quest board error:", e);
       res.status(500).json({ error: "Failed to generate quest board" });
@@ -19596,6 +19839,24 @@ export async function registerRoutes(
         .where(and(eq(playerQuests.accountId, accountId), eq(playerQuests.status, "active")));
       if (activeCount.length >= 6) return res.status(400).json({ error: "Maximum of 6 active quests reached" });
 
+      // One attempt per quest per cadence period (daily/weekly)
+      if (quest.cadence === "daily" || quest.cadence === "weekly") {
+        const now = new Date();
+        const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        const periodStart = quest.cadence === "daily"
+          ? new Date(dayStart)
+          : new Date(dayStart - ((now.getUTCDay() + 6) % 7) * 86400000);
+        const prior = await db.select({ id: playerQuests.id }).from(playerQuests)
+          .where(and(
+            eq(playerQuests.accountId, accountId),
+            eq(playerQuests.title, quest.title),
+            gte(playerQuests.acceptedAt, periodStart),
+          ));
+        if (prior.length > 0) {
+          return res.status(400).json({ error: `You already took this ${quest.cadence} quest — it returns at the next reset.` });
+        }
+      }
+
       // Stamp baseline into objective for delta-tracking
       const objective = { ...quest.objective };
       objective.baseline = {
@@ -19605,8 +19866,11 @@ export async function registerRoutes(
         soulShards: (account as any).soulShards ?? 0,
       };
 
-      const expiresAt = quest.timeLimit
-        ? new Date(Date.now() + quest.timeLimit * 3600 * 1000) : null;
+      // Expire at the sooner of the quest's own time limit and the cadence reset
+      const limitExpiry = quest.timeLimit ? Date.now() + quest.timeLimit * 3600 * 1000 : Infinity;
+      const cadenceExpiry = quest.cadenceEndsAt ? new Date(quest.cadenceEndsAt).getTime() : Infinity;
+      const expiryMs = Math.min(limitExpiry, cadenceExpiry);
+      const expiresAt = Number.isFinite(expiryMs) ? new Date(expiryMs) : null;
 
       const [saved] = await db.insert(playerQuests).values({
         accountId,

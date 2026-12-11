@@ -150,6 +150,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
         localStorage.setItem(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
         sessionStorage.setItem('lov_just_logged_in', 'true');
         syncToGlobal(acc);
+        // Load inventory immediately so gear is usable without a page reload
+        try {
+          const invRes = await fetch(`${API_BASE_URL}/api/accounts/${acc.id}/inventory`, {
+            credentials: "include",
+            headers: { ...getAuthHeaders() },
+          });
+          if (invRes.ok) {
+            const inv = await invRes.json();
+            setInventory(inv);
+            localStorage.setItem(INVENTORY_STORAGE_PREFIX + acc.username, JSON.stringify(inv));
+          }
+        } catch (e) {
+          console.error("Failed to load inventory after login:", e);
+        }
         return { account: acc };
       }
 
@@ -243,56 +257,30 @@ export function GameProvider({ children }: { children: ReactNode }) {
     if (!account || account.gold < item.price) return { success: false, error: "Not enough gold" };
     
     try {
-      // First deduct gold from account on server
-      const goldRes = await fetch(`${API_BASE_URL}/api/accounts/${account.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({ gold: account.gold - item.price }),
-        credentials: "include",
-      });
-      
-      if (!goldRes.ok) {
-        const goldData = await goldRes.json().catch(() => ({}));
-        const msg = goldData.error || "Failed to deduct gold";
-        console.error(msg);
-        return { success: false, error: msg };
-      }
-      
-      // Then add item to inventory on server
-      const invRes = await fetch(`${API_BASE_URL}/api/accounts/${account.id}/inventory`, {
+      // Server prices and charges the item; the client only names it.
+      const res = await fetch(`${API_BASE_URL}/api/shop/buy`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-        body: JSON.stringify({
-          itemId: item.id,
-          stats: item.stats || {},
-        }),
+        body: JSON.stringify({ itemId: item.id }),
         credentials: "include",
       });
-      
-      if (!invRes.ok) {
-        const invData = await invRes.json().catch(() => ({}));
-        const msg = invData.error || "Failed to add item to inventory";
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        const msg = data.error || "Purchase failed";
         console.error(msg);
-        // Refund the gold if inventory add failed
-        await fetch(`${API_BASE_URL}/api/accounts/${account.id}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json", ...getAuthHeaders() },
-          body: JSON.stringify({ gold: account.gold }),
-          credentials: "include",
-        });
         return { success: false, error: msg };
       }
-      
-      const newItem = await invRes.json();
-      
-      // Update local state
-      const newAccount = { ...account, gold: account.gold - item.price };
+
+      // Update local state with the server's authoritative gold value
+      const newAccount = { ...account, gold: typeof data.gold === "number" ? data.gold : account.gold - item.price };
       setAccount(newAccount);
-      setInventory(prev => [...prev, newItem]);
-      
+      if (data.item) setInventory(prev => [...prev, data.item]);
+
       return { success: true };
     } catch (error: any) {
-      console.error("Error adding to inventory:", error);
+      console.error("Error purchasing item:", error);
       return { success: false, error: error?.message || "Unexpected error" };
     }
   }, [account, setAccount]);
