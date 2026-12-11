@@ -2375,10 +2375,10 @@ export interface PvPAIContext {
 
 /** Map NPC usernames → behavior archetype */
 export const NPC_BEHAVIOR_MAP: Record<string, AIBehaviorType> = {
-  Guardian_Kira: "trickster",   // Elf — arcane trickery + blind chains
-  Shadow_Vex:    "aggressive",  // Demon — relentless pressure
-  Iron_Magnus:   "defensive",   // Dwarf — impenetrable fortress
-  Storm_Lyra:    "boss",        // Elemental — multi-phase tactician
+  Kira_Thornwood:  "trickster",   // Elf — arcane trickery + blind chains
+  Vex_Blackmoor:   "aggressive",  // Demon — relentless pressure
+  Magnus_Ironforge: "defensive",  // Dwarf — impenetrable fortress
+  Lyra_Storm:      "boss",        // Elemental — multi-phase tactician
 };
 
 // ─── Shared helpers ───────────────────────────────────────────────
@@ -2408,7 +2408,7 @@ function weightedChoice<T extends string>(weights: Record<T, number>): T {
 }
 
 // ─── AGGRESSIVE AI ───────────────────────────────────────────────
-// Shadow_Vex-style: relentless pressure, punish defenders with tricks,
+// Vex_Blackmoor-style: relentless pressure, punish defenders with tricks,
 // berserk when wounded, ability on cooldown optimally.
 
 function aggressiveAI(ctx: PvPAIContext): PvPActionType {
@@ -2465,7 +2465,7 @@ function aggressiveAI(ctx: PvPAIContext): PvPActionType {
 }
 
 // ─── DEFENSIVE AI ────────────────────────────────────────────────
-// Iron_Magnus-style: survive everything, punish overextension,
+// Magnus_Ironforge-style: survive everything, punish overextension,
 // ability used for shields/heals, counterattack from safety.
 
 function defensiveAI(ctx: PvPAIContext): PvPActionType {
@@ -2526,7 +2526,7 @@ function defensiveAI(ctx: PvPAIContext): PvPActionType {
 }
 
 // ─── TRICKSTER AI ─────────────────────────────────────────────────
-// Guardian_Kira-style: status fishing, exploit debuffs, dodge to build
+// Kira_Thornwood-style: status fishing, exploit debuffs, dodge to build
 // advantage, ability for blind/empower chains.
 
 function tricksterAI(ctx: PvPAIContext): PvPActionType {
@@ -2595,7 +2595,7 @@ function tricksterAI(ctx: PvPAIContext): PvPActionType {
 }
 
 // ─── BOSS AI ─────────────────────────────────────────────────────
-// Storm_Lyra-style: four phases based on own HP, reads opponent patterns,
+// Lyra_Storm-style: four phases based on own HP, reads opponent patterns,
 // uses ability at maximum impact moments, never predictable.
 
 function bossAI(ctx: PvPAIContext): PvPActionType {
