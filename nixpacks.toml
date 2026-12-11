@@ -1,8 +1,14 @@
+# Railway build for a service whose Root Directory is the REPOSITORY ROOT.
+# Installs once, then builds the API *and* the React SPA (dist/public) so one
+# Node process serves the game at "/" and the API at "/api/*".
 [phases.setup]
 nixPkgs = ["nodejs_20"]
 
+[phases.install]
+cmds = ["cd Legends-Of-Valor && npm ci --include=dev"]
+
 [phases.build]
-cmds = ["npm run build"]
+cmds = ["cd Legends-Of-Valor && npm run build"]
 
 [start]
-cmd = "npm run start:backend"
+cmd = "cd Legends-Of-Valor && npm run start"

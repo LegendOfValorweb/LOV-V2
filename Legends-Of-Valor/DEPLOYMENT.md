@@ -45,9 +45,19 @@ pure API server.
    `PORT` is injected by Railway — do not set it.
 
 6. `railway.json` and `nixpacks.toml` are already configured:
-   - **Build**: `npm install --include=dev && npm run build`
+   - **Install**: `npm ci --include=dev`
+   - **Build**: `npm run build` (API **and** SPA; `script/verify-build.mjs` fails the
+     build if `dist/public/index.html` is missing)
    - **Start**: `npm run start`
    - **Health check**: `/api/health`
+
+   > **Deploying the wrong branch is the usual cause of an "API-only" deploy.**
+   > Railway builds the branch its service points at, so the config files above
+   > must exist on that branch. If the service still answers `/api/health` with
+   > `{"status":"ok"}` while `/` 404s, check (a) the service's **Source → Branch**,
+   > (b) that no custom **Build/Start command** is set in the service settings
+   > (they override the checked-in config), and (c) the deploy log for
+   > `serving built SPA from dist/public`.
 
    > **Deploying from the repository root instead?** The root `nixpacks.toml` /
    > `package.json` scripts are kept in sync and also build the SPA
