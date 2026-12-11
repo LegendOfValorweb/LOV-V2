@@ -93,6 +93,11 @@ function QuestCard({ quest, onAccept, onComplete, onAbandon, mode }: {
             <div className="flex items-center gap-2 mb-1">
               <span>{catIcon}</span>
               <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${styles.badge}`}>{quest.difficulty}</span>
+              {quest.cadence && (
+                <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${quest.cadence === "daily" ? "bg-sky-800 text-sky-200" : "bg-violet-800 text-violet-200"}`}>
+                  {quest.cadence === "daily" ? "Daily" : "Weekly"}
+                </span>
+              )}
               <span className="text-gray-500 text-xs capitalize">{quest.category}</span>
               {quest.timeLimit && <span className="text-gray-500 text-xs">⏱ {quest.timeLimit}h limit</span>}
               {quest.expiresAt && mode === "active" && <CountdownTimer expiresAt={quest.expiresAt} />}
@@ -191,14 +196,13 @@ export default function QuestBoard() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const [tab, setTab] = useState<typeof TABS[number]>("Available");
-  const [boardSeed, setBoardSeed] = useState(() => Date.now());
 
   const { data: account } = useQuery<any>({ queryKey: ["/api/accounts/me"] });
   const acctId = account?.id;
 
-  const { data: boardData, isLoading: loadingBoard, refetch: refetchBoard } = useQuery<{ quests: any[] }>({
-    queryKey: [`/api/pcg/quest-board`, acctId, boardSeed],
-    queryFn: () => fetch(`/api/pcg/quest-board?accountId=${acctId}&seed=${boardSeed}`).then(r => r.json()),
+  const { data: boardData, isLoading: loadingBoard } = useQuery<{ quests: any[] }>({
+    queryKey: [`/api/pcg/quest-board`, acctId],
+    queryFn: () => fetch(`/api/pcg/quest-board?accountId=${acctId}`).then(r => r.json()),
     enabled: !!acctId,
   });
 
@@ -262,6 +266,8 @@ export default function QuestBoard() {
   );
 
   const board = boardData?.quests ?? [];
+  const dailyReset = board.find((q: any) => q.cadence === "daily")?.cadenceEndsAt;
+  const weeklyReset = board.find((q: any) => q.cadence === "weekly")?.cadenceEndsAt;
   const activeQuests = activeData?.quests ?? [];
   const history = historyData?.quests ?? [];
   const events = eventsData?.events ?? [];
@@ -323,12 +329,12 @@ export default function QuestBoard() {
         {/* ── Available ─────────────────────────────────────────────── */}
         {tab === "Available" && (
           <div className="space-y-3">
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-gray-400 text-sm">6 quests generated for your current rank. Refresh anytime for new options.</p>
-              <button onClick={() => { setBoardSeed(Date.now()); refetchBoard(); }}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-800 hover:bg-emerald-700 transition-colors text-white shrink-0">
-                🔄 Refresh Board
-              </button>
+            <div className="mb-2 space-y-1">
+              <p className="text-gray-400 text-sm">4 daily and 2 weekly quests, scaled to your rank.</p>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
+                {dailyReset && <span>Daily reset: <CountdownTimer expiresAt={dailyReset} /></span>}
+                {weeklyReset && <span>Weekly reset: <CountdownTimer expiresAt={weeklyReset} /></span>}
+              </div>
             </div>
             {loadingBoard ? (
               <div className="text-center py-8 text-gray-500">Generating quests…</div>

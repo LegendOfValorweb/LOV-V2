@@ -1163,6 +1163,26 @@ export default function Base() {
           </div>
         </div>
 
+        {/* Resource bar */}
+        <div className="flex-shrink-0 flex items-center gap-3 overflow-x-auto px-3 py-1.5 bg-black/40 border-b border-white/10 text-[11px]">
+          <span className="flex items-center gap-1 shrink-0" title="Gold">
+            <Coins className="w-3.5 h-3.5 text-yellow-400" />
+            <span className="text-yellow-300 font-semibold">{(account?.gold || 0).toLocaleString()}</span>
+          </span>
+          <span className="flex items-center gap-1 shrink-0" title="Rubies">
+            <Sparkles className="w-3.5 h-3.5 text-pink-400" />
+            <span className="text-pink-300 font-semibold">{(account?.rubies || 0).toLocaleString()}</span>
+          </span>
+          <span className="flex items-center gap-1 shrink-0" title="Soul Shards">
+            <Flame className="w-3.5 h-3.5 text-purple-400" />
+            <span className="text-purple-300 font-semibold">{(account?.soulShards || 0).toLocaleString()}</span>
+          </span>
+          <span className="flex items-center gap-1 shrink-0" title="Training Points">
+            <Dumbbell className="w-3.5 h-3.5 text-emerald-400" />
+            <span className="text-emerald-300 font-semibold">{(account?.trainingPoints || 0).toLocaleString()}</span>
+          </span>
+        </div>
+
         {showFirstSteps && (
           <FirstStepsPanel
             steps={firstSteps}
@@ -1194,8 +1214,8 @@ export default function Base() {
           <div className="absolute inset-0 bg-black/55" />
 
           {/* Building portrait grid */}
-          <div className="absolute inset-0 overflow-y-auto p-2 pt-3">
-            <div className="grid grid-cols-5 gap-1.5">
+          <div className="absolute inset-0 overflow-y-auto p-2 pt-3 pb-14">
+            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5">
               {ALL_BUILDINGS.map((building) => {
                 const unlocked = isBuildingUnlocked(building);
                 const level = getRoomLevel(building.id);
@@ -1212,6 +1232,26 @@ export default function Base() {
                 );
               })}
             </div>
+          </div>
+
+          {/* Realm shortcuts */}
+          <div className="absolute bottom-0 inset-x-0 flex gap-1.5 overflow-x-auto px-2 py-2 bg-black/70 backdrop-blur-sm border-t border-white/10">
+            {[
+              { label: "Shop", icon: "🛒", route: "/shop" },
+              { label: "Barracks", icon: "⚔", route: "/barracks" },
+              { label: "Quests", icon: "📋", route: "/quest-board" },
+              { label: "Guild", icon: "🏰", route: "/guild" },
+              { label: "Inventory", icon: "🎒", route: "/inventory" },
+              { label: "World Map", icon: "🗺", route: "/world-map" },
+            ].map((link) => (
+              <button
+                key={link.route}
+                onClick={() => navigate(link.route)}
+                className="shrink-0 flex items-center gap-1 px-3 py-1 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-gray-200 transition-colors"
+              >
+                <span>{link.icon}</span> {link.label}
+              </button>
+            ))}
           </div>
         </div>
       </div>

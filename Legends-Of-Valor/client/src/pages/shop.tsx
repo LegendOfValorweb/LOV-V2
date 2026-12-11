@@ -27,6 +27,13 @@ const ITEM_TYPE_ICONS: Record<string, string> = {
   accessory: "💎",
 };
 
+const SHOP_HUBS = [
+  { label: "Gear", icon: "⚔", path: "/shop" },
+  { label: "Cosmetics", icon: "✨", path: "/cosmetics-shop" },
+  { label: "Premium", icon: "💎", path: "/valor-shop" },
+  { label: "Black Market", icon: "🕶", path: "/black-market" },
+];
+
 const STAT_ICONS: Record<string, string> = {
   Str: "⚡", Def: "🛡", Spd: "💨", Int: "🧠", Luck: "🍀", Pot: "✨",
 };
@@ -43,6 +50,12 @@ function formatPrice(n: number): string {
   return n.toString();
 }
 
+const TIER_ORDER: ItemTier[] = [
+  "normal", "super_rare", "x_tier", "umr", "ssumr", "divine", "initiate", "journeyman",
+  "adept", "expert", "master", "grandmaster", "champion", "overlord", "sovereign",
+  "ascendant", "legend", "elite", "mythical_legend",
+];
+
 const tierColorMap: Partial<Record<ItemTier, string>> = {
   normal: "hsl(0 0% 70%)", super_rare: "hsl(271 70% 60%)", x_tier: "hsl(45 90% 55%)",
   umr: "hsl(0 85% 60%)", ssumr: "hsl(330 100% 70%)", divine: "hsl(200 100% 70%)",
@@ -53,7 +66,7 @@ const tierColorMap: Partial<Record<ItemTier, string>> = {
   mythical_legend: "hsl(350 100% 55%)",
 };
 
-function ShopTooltip({ item, position }: { item: Item; position: { x: number; y: number } }) {
+function ShopTooltip({ item, position, locked, requiredRank }: { item: Item; position: { x: number; y: number }; locked?: boolean; requiredRank?: string }) {
   const tierColor = tierColorMap[item.tier] || "hsl(0 0% 70%)";
   const tooltipStyle: React.CSSProperties = {
     left: Math.min(position.x + 12, window.innerWidth - 300),
@@ -77,7 +90,9 @@ function ShopTooltip({ item, position }: { item: Item; position: { x: number; y:
       })}
       {item.special && <div className="rpg-tooltip-special">✦ {item.special}</div>}
       <div className="rpg-tooltip-price"><span>⬤</span> {item.price.toLocaleString()} gold</div>
-      <div className="rpg-tooltip-actions">Click to purchase</div>
+      <div className="rpg-tooltip-actions">
+        {locked ? `🔒 Requires ${requiredRank} rank` : "Click to purchase"}
+      </div>
     </div>
   );
 }
@@ -95,6 +110,8 @@ export default function Shop() {
   const [selectedTier, setSelectedTier] = useState<ItemTier | "all">("all");
   const [selectedType, setSelectedType] = useState<ItemType | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<"name" | "price-asc" | "price-desc" | "rarity">("rarity");
+  const [ownership, setOwnership] = useState<"all" | "owned" | "unowned">("all");
   const [confirmItem, setConfirmItem] = useState<Item | null>(null);
   const [hoveredItem, setHoveredItem] = useState<{ item: Item; pos: { x: number; y: number } } | null>(null);
 
@@ -117,13 +134,21 @@ export default function Shop() {
   }, [account]);
 
   const filteredItems = useMemo(() => {
-    return ALL_ITEMS.filter((item) => {
+    const list = ALL_ITEMS.filter((item) => {
       if (selectedTier !== "all" && item.tier !== selectedTier) return false;
       if (selectedType !== "all" && item.type !== selectedType) return false;
       if (searchQuery && !item.name.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      if (ownership === "owned" && !ownedItemIds.includes(item.id)) return false;
+      if (ownership === "unowned" && ownedItemIds.includes(item.id)) return false;
       return true;
     });
-  }, [selectedTier, selectedType, searchQuery]);
+    const sorted = [...list];
+    if (sortBy === "name") sorted.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sortBy === "price-asc") sorted.sort((a, b) => a.price - b.price);
+    else if (sortBy === "price-desc") sorted.sort((a, b) => b.price - a.price);
+    else sorted.sort((a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier) || a.name.localeCompare(b.name));
+    return sorted;
+  }, [selectedTier, selectedType, searchQuery, ownership, sortBy, ownedItemIds]);
 
   const handleBuy = (item: Item) => {
     setConfirmItem(item);
@@ -216,7 +241,18 @@ export default function Shop() {
         style={{ backgroundImage: "url('/backdrops/shop.png')", opacity: 0.15 }}
       />
       <div style={{ position: "relative", zIndex: 1, padding: "8px 12px", maxWidth: 1000, margin: "0 auto" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "220px 1fr", gap: 12, minHeight: "calc(100vh - 60px)" }}>
+        <div className="shop-hub-tabs">
+          {SHOP_HUBS.map((hub) => (
+            <button
+              key={hub.path}
+              onClick={() => navigate(hub.path)}
+              className={cn("shop-hub-tab", hub.path === "/shop" && "shop-hub-tab-active")}
+            >
+              <span>{hub.icon}</span> {hub.label}
+            </button>
+          ))}
+        </div>
+        <div className="shop-layout">
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <ZoneNPCPanel zoneId="capital-city" />
             <div className="rpg-inv-panel">
@@ -256,6 +292,30 @@ export default function Shop() {
                     onChange={(e) => setSearchQuery(e.target.value)}
                     style={{ paddingLeft: 28, height: 28, fontSize: "0.7rem", background: "hsl(240 8% 12%)", border: "1px solid hsl(240 8% 22%)" }}
                   />
+                </div>
+
+                <div style={{ display: "flex", gap: 4, marginBottom: 8 }}>
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                    className="shop-control"
+                    aria-label="Sort items"
+                  >
+                    <option value="rarity">Rarity</option>
+                    <option value="price-asc">Price ↑</option>
+                    <option value="price-desc">Price ↓</option>
+                    <option value="name">Name</option>
+                  </select>
+                  <select
+                    value={ownership}
+                    onChange={(e) => setOwnership(e.target.value as typeof ownership)}
+                    className="shop-control"
+                    aria-label="Ownership filter"
+                  >
+                    <option value="all">All items</option>
+                    <option value="unowned">Unowned</option>
+                    <option value="owned">Owned</option>
+                  </select>
                 </div>
 
                 <div style={{ marginBottom: 6 }}>
@@ -375,7 +435,17 @@ export default function Shop() {
                       cantAfford && !isLocked && "rpg-shop-slot-cant-afford",
                       isOwned && "rpg-shop-slot-owned"
                     )}
-                    onClick={() => !isLocked && handleBuy(item)}
+                    onClick={() => {
+                      if (isLocked) {
+                        toast({
+                          title: "Locked",
+                          description: `Requires ${tierRankRequirements[item.tier]} rank.`,
+                          variant: "destructive",
+                        });
+                        return;
+                      }
+                      handleBuy(item);
+                    }}
                     onMouseEnter={(e) => handleItemHover(e, item)}
                     onMouseLeave={handleItemLeave}
                     onTouchStart={(e) => handleTouchStart(e, item)}
@@ -417,7 +487,14 @@ export default function Shop() {
         </div>
       </div>
 
-      {hoveredItem && <ShopTooltip item={hoveredItem.item} position={hoveredItem.pos} />}
+      {hoveredItem && (
+        <ShopTooltip
+          item={hoveredItem.item}
+          position={hoveredItem.pos}
+          locked={excludedTiers.includes(hoveredItem.item.tier)}
+          requiredRank={tierRankRequirements[hoveredItem.item.tier]}
+        />
+      )}
 
       <Dialog open={!!confirmItem} onOpenChange={() => setConfirmItem(null)}>
         <DialogContent>

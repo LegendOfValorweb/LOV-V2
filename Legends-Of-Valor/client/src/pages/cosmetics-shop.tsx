@@ -30,6 +30,9 @@ interface CosmeticsShop {
   base: CosmeticItem[];
 }
 
+const skinImage = (category: string, id: string) =>
+  category === "base" ? `/skins/base/${id}.png` : `/skins/${category}/${id}.svg`;
+
 const rarityBg: Record<string, string> = {
   common:    "bg-gray-500/10 border-gray-500/50 text-gray-300",
   rare:      "bg-blue-500/10 border-blue-500/50 text-blue-300",
@@ -324,6 +327,13 @@ export default function CosmeticsShop() {
                             <Check className="w-3.5 h-3.5 text-white" />
                           </div>
                         )}
+                        <img
+                          src={skinImage(category, item.id)}
+                          alt={item.name}
+                          loading="lazy"
+                          className="w-full h-24 object-contain mb-2 rounded"
+                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = "hidden"; }}
+                        />
                         <div className="font-semibold text-sm mb-1">{item.name}</div>
                         <Badge className={`text-xs ${rarityBg[item.rarity]}`}>
                           {item.rarity.charAt(0).toUpperCase() + item.rarity.slice(1)}
@@ -410,6 +420,11 @@ export default function CosmeticsShop() {
             {selectedLegacy && (
               <div className="py-4 space-y-4">
                 <div className={`p-4 rounded-lg ${rarityBg[selectedLegacy.item.rarity] || rarityBg.common}`}>
+                  <img
+                    src={skinImage(selectedLegacy.category, selectedLegacy.item.id)}
+                    alt={selectedLegacy.item.name}
+                    className="w-full h-32 object-contain mb-3 rounded"
+                  />
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-medium">{selectedLegacy.item.name}</span>
                     <Badge>{selectedLegacy.item.rarity}</Badge>

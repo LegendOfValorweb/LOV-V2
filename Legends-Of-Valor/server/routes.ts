@@ -19792,7 +19792,6 @@ export async function registerRoutes(
   app.get("/api/pcg/quest-board", async (req, res) => {
     try {
       const accountId = req.query.accountId as string;
-      const seed = parseInt(req.query.seed as string) || Date.now();
       if (!accountId) return res.status(400).json({ error: "accountId required" });
       const account = await storage.getAccount(accountId);
       if (!account) return res.status(404).json({ error: "Not found" });
@@ -19809,8 +19808,33 @@ export async function registerRoutes(
         baseTier: (account as any).baseTier ?? 1,
         prestigeLevel: (account as any).prestigeLevel ?? 0,
       };
-      const quests = generateQuestBoard(acctForPcg, 6, seed);
-      res.json({ quests });
+      // Daily quests reset at 00:00 UTC; weekly quests reset Monday 00:00 UTC.
+      // Each period uses a deterministic seed, so every player sees the same board all day/week.
+      const now = new Date();
+      const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+      const weekStart = dayStart - ((now.getUTCDay() + 6) % 7) * 86400000;
+      const dailySeed = Math.floor(dayStart / 86400000);
+      const weeklySeed = Math.floor(weekStart / (7 * 86400000)) + 9001;
+
+      const dailyQuests = generateQuestBoard(acctForPcg, 4, dailySeed).map((q: any) => ({
+        ...q,
+        id: `daily_${q.id}`,
+        cadence: "daily",
+        cadenceEndsAt: new Date(dayStart + 86400000).toISOString(),
+      }));
+      // Keep weekly titles distinct from the daily set so one attempt-per-period checks never collide
+      const dailyTitles = new Set(dailyQuests.map((q: any) => q.title));
+      const weeklyQuests = generateQuestBoard(acctForPcg, 4, weeklySeed)
+        .filter((q: any) => !dailyTitles.has(q.title))
+        .slice(0, 2)
+        .map((q: any) => ({
+          ...q,
+          id: `weekly_${q.id}`,
+          cadence: "weekly",
+          cadenceEndsAt: new Date(weekStart + 7 * 86400000).toISOString(),
+        }));
+
+      res.json({ quests: [...dailyQuests, ...weeklyQuests] });
     } catch (e) {
       console.error("PCG quest board error:", e);
       res.status(500).json({ error: "Failed to generate quest board" });
@@ -19829,6 +19853,24 @@ export async function registerRoutes(
         .where(and(eq(playerQuests.accountId, accountId), eq(playerQuests.status, "active")));
       if (activeCount.length >= 6) return res.status(400).json({ error: "Maximum of 6 active quests reached" });
 
+      // One attempt per quest per cadence period (daily/weekly)
+      if (quest.cadence === "daily" || quest.cadence === "weekly") {
+        const now = new Date();
+        const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+        const periodStart = quest.cadence === "daily"
+          ? new Date(dayStart)
+          : new Date(dayStart - ((now.getUTCDay() + 6) % 7) * 86400000);
+        const prior = await db.select({ id: playerQuests.id }).from(playerQuests)
+          .where(and(
+            eq(playerQuests.accountId, accountId),
+            eq(playerQuests.title, quest.title),
+            gte(playerQuests.acceptedAt, periodStart),
+          ));
+        if (prior.length > 0) {
+          return res.status(400).json({ error: `You already took this ${quest.cadence} quest — it returns at the next reset.` });
+        }
+      }
+
       // Stamp baseline into objective for delta-tracking
       const objective = { ...quest.objective };
       objective.baseline = {
@@ -19838,8 +19880,11 @@ export async function registerRoutes(
         soulShards: (account as any).soulShards ?? 0,
       };
 
-      const expiresAt = quest.timeLimit
-        ? new Date(Date.now() + quest.timeLimit * 3600 * 1000) : null;
+      // Expire at the sooner of the quest's own time limit and the cadence reset
+      const limitExpiry = quest.timeLimit ? Date.now() + quest.timeLimit * 3600 * 1000 : Infinity;
+      const cadenceExpiry = quest.cadenceEndsAt ? new Date(quest.cadenceEndsAt).getTime() : Infinity;
+      const expiryMs = Math.min(limitExpiry, cadenceExpiry);
+      const expiresAt = Number.isFinite(expiryMs) ? new Date(expiryMs) : null;
 
       const [saved] = await db.insert(playerQuests).values({
         accountId,

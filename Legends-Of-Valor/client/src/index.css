@@ -2882,6 +2882,67 @@
   background: linear-gradient(180deg, hsl(0 70% 50%) 0%, hsl(0 60% 35%) 100%);
 }
 
+.shop-hub-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 10px;
+  scrollbar-width: none;
+}
+
+.shop-hub-tabs::-webkit-scrollbar { display: none; }
+
+.shop-hub-tab {
+  flex-shrink: 0;
+  padding: 6px 14px;
+  font-size: 0.72rem;
+  font-family: var(--font-serif);
+  color: hsl(45 10% 60%);
+  background: hsl(240 8% 12%);
+  border: 1px solid hsl(240 8% 22%);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.shop-hub-tab:hover { color: hsl(45 80% 65%); border-color: hsl(45 50% 40% / 0.6); }
+
+.shop-hub-tab-active {
+  color: hsl(45 90% 65%);
+  background: hsl(45 60% 30% / 0.35);
+  border-color: hsl(45 60% 45% / 0.7);
+  font-weight: 700;
+}
+
+.shop-layout {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 12px;
+  min-height: calc(100vh - 60px);
+}
+
+.shop-control {
+  flex: 1;
+  height: 28px;
+  font-size: 0.68rem;
+  font-family: var(--font-mono);
+  color: hsl(45 10% 70%);
+  background: hsl(240 8% 12%);
+  border: 1px solid hsl(240 8% 22%);
+  border-radius: 3px;
+  padding: 0 6px;
+}
+
+@media (max-width: 768px) {
+  .shop-layout {
+    grid-template-columns: 1fr;
+  }
+  .rpg-shop-grid {
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)) !important;
+    max-height: none !important;
+  }
+}
+
 .rpg-shop-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
