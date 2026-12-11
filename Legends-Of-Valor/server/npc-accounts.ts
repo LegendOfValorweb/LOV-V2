@@ -6,12 +6,47 @@ import bcrypt from "bcryptjs";
 
 // NPC player configuration with power level (0 = weakest, 1 = strongest)
 // Each NPC has a unique race (same rules as real players — max 2 per race)
-export const NPC_PLAYERS = [
+//
+// Roster: the four founding rivals plus ten rivals for every playable race,
+// ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
+const FOUNDING_NPCS = [
   { username: "Guardian_Kira", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
   { username: "Shadow_Vex",    password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
   { username: "Iron_Magnus",   password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
   { username: "Storm_Lyra",    password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
 ];
+
+// Ten names per race. The index also decides the NPC's rank in that race's ladder.
+const RACE_NPC_NAMES: Record<string, string[]> = {
+  human:     ["Aldric", "Brienne", "Cedric", "Daria", "Edric", "Freya", "Garrick", "Helena", "Isolde", "Jorah"],
+  elf:       ["Aelire", "Caelith", "Elowen", "Faenor", "Ilyana", "Lethari", "Maerwen", "Nimriel", "Silvan", "Thalion"],
+  dwarf:     ["Balgar", "Dagnir", "Faldur", "Grimna", "Hjalmar", "Korgan", "Mordra", "Norgrim", "Thrain", "Ulfgar"],
+  orc:       ["Grokka", "Urzul", "Mogra", "Thrakka", "Gorsha", "Durog", "Nakra", "Vashka", "Zorga", "Krug"],
+  beastfolk: ["Fenrik", "Keshra", "Lupan", "Maelis", "Nokka", "Rhenna", "Sable", "Tavi", "Varek", "Yenna"],
+  mystic:    ["Arcanus", "Cyra", "Elidra", "Fennick", "Iomar", "Lyss", "Mordain", "Nephra", "Orin", "Selene"],
+  fae:       ["Aelith", "Brinna", "Cressida", "Dew", "Elspeth", "Fern", "Gossamer", "Holly", "Ivy", "Juniper"],
+  elemental: ["Cinder", "Ember", "Gale", "Glacier", "Magma", "Mistral", "Pyra", "Rime", "Tempest", "Zephyr"],
+  undead:    ["Ashgrave", "Bonelord", "Crypta", "Dreadmoor", "Erebus", "Gravewyn", "Hollow", "Mortis", "Necra", "Ossuary"],
+  demon:     ["Asmodea", "Belthar", "Crimson", "Daeva", "Furore", "Glutton", "Inferna", "Malgath", "Pyre", "Vexis"],
+  draconic:  ["Ashwing", "Drakthar", "Emberclaw", "Fyrena", "Kaelis", "Onyx", "Pyralis", "Sablefang", "Talon", "Vharos"],
+  celestial: ["Aurelia", "Brightsong", "Caelum", "Dawnstar", "Elysia", "Halo", "Lumina", "Seraph", "Solara", "Zenith"],
+  aquatic:   ["Brine", "Coral", "Delphine", "Finnick", "Lagoon", "Marina", "Nereid", "Riptide", "Tidecaller", "Wave"],
+  titan:     ["Atlas", "Borin", "Colossus", "Duran", "Ferrum", "Granite", "Herculea", "Mountainheart", "Stonewall", "Valda"],
+};
+
+const RACE_NPC_PREFIXES = ["Adept", "Knight", "Warden", "Ranger", "Seer", "Champion", "Vanguard", "Sentinel", "Mystic", "Highlord"];
+
+const RACE_NPCS = Object.entries(RACE_NPC_NAMES).flatMap(([race, names]) =>
+  names.map((name, index) => ({
+    username: `${RACE_NPC_PREFIXES[index]}_${name}`,
+    password: `npc_${name.toLowerCase()}_2024`,
+    powerLevel: Number((0.05 + (index / (names.length - 1)) * 0.9).toFixed(2)),
+    race,
+    gender: index % 2 === 0 ? "female" : "male",
+  })),
+);
+
+export const NPC_PLAYERS = [...FOUNDING_NPCS, ...RACE_NPCS];
 
 export const NPC_GUILD_NAME = "The Eternal Watch";
 
@@ -74,15 +109,19 @@ export async function initializeNPCAccounts() {
       masterId: npcAccountIds[0],
     });
     console.log(`[NPC] Created NPC guild: ${NPC_GUILD_NAME}`);
-    
-    // Add other NPCs to guild
-    for (let i = 1; i < npcAccountIds.length; i++) {
-      await storage.addGuildMember({
-        guildId: npcGuild.id,
-        accountId: npcAccountIds[i],
-      });
+  }
+
+  // Keep the guild roster in sync — new rivals join even when the guild already exists.
+  if (npcGuild) {
+    const members = await storage.getGuildMembers(npcGuild.id);
+    const memberIds = new Set(members.map(m => m.accountId));
+    let added = 0;
+    for (const id of npcAccountIds) {
+      if (id === npcGuild.masterId || memberIds.has(id)) continue;
+      await storage.addGuildMember({ guildId: npcGuild.id, accountId: id });
+      added++;
     }
-    console.log(`[NPC] Added all NPCs to guild`);
+    if (added > 0) console.log(`[NPC] Added ${added} NPC(s) to ${NPC_GUILD_NAME}`);
   }
   
   console.log("[NPC] NPC initialization complete");

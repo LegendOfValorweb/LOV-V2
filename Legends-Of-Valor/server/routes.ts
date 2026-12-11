@@ -23,6 +23,7 @@ import {
 import { storage, evictAccountCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
+import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
@@ -13304,236 +13305,221 @@ export async function registerRoutes(
     });
   });
 
-  // ===== $VALOR SHOP BUNDLES =====
-  const VALOR_BUNDLES = [
-    { id: "tiny_adventurer", name: "Tiny Adventurer Pack", priceUSD: 0.99, contents: { gold: 10000, trainingPoints: 100, soulGins: 5 } },
-    { id: "mini_hatchling", name: "Mini Hatchling Pack", priceUSD: 0.99, contents: { petEggs: 1, soulGins: 5, bait: 1 } },
-    { id: "gold_tp_stack", name: "Gold & TP Stack", priceUSD: 2.99, contents: { gold: 50000, trainingPoints: 500 } },
-    { id: "soul_beak_cache", name: "Soul & Beak Cache", priceUSD: 2.99, contents: { soulGins: 50, beakCoins: 20, petEggs: 1 } },
-    { id: "adventurer_starter", name: "Adventurer's Starter Pack", priceUSD: 4.99, contents: { gold: 100000, trainingPoints: 1000, soulGins: 50, beakCoins: 25, skins: 1, petEggs: 1 } },
-    { id: "style_pack", name: "Style Pack (Cosmetics)", priceUSD: 4.99, contents: { epicSkins: 1, rareSkins: 1 } },
-    { id: "hatchling_pack", name: "Hatchling Pack (Pets)", priceUSD: 4.99, contents: { rarePetEggs: 2, soulGins: 100, beakCoins: 50 } },
-    { id: "champion_loot", name: "Champion's Loot Crate", priceUSD: 9.99, contents: { gold: 250000, trainingPoints: 2500, soulGins: 150, beakCoins: 75, bait: 25, rareSkins: 1, rarePetEggs: 1, runes: 5 } },
-    { id: "legendary_look", name: "Legendary Look Pack", priceUSD: 14.99, contents: { epicSkins: 3, mythicSkins: 1, mountSkins: 1 } },
-    { id: "rune_bait_kit", name: "Rune & Bait Kit", priceUSD: 14.99, contents: { runes: 10, bait: 50, soulGins: 100 } },
-    { id: "legend_treasure", name: "Legend's Treasure Chest", priceUSD: 19.99, contents: { gold: 500000, trainingPoints: 5000, soulGins: 500, beakCoins: 200, bait: 50, rareSkins: 2, epicPetEggs: 1, craftingMats: 10, runes: 10, mysticShards: 1 } },
-    { id: "mythic_bond", name: "Mythic Bond Pack", priceUSD: 24.99, contents: { mythicPetEggs: 1, soulGins: 500, epicPetSkins: 1, petBondBoost24h: true } },
-    { id: "valor_hero", name: "Valor Hero Bundle", priceUSD: 49.99, contents: { gold: 1500000, trainingPoints: 15000, soulGins: 1500, beakCoins: 500, bait: 100, epicSkins: 3, mythicPetEggs: 1, eliteRecipe: 1, runes: 25, heroAura7d: true } },
-    { id: "conqueror_legacy", name: "Conqueror's Legacy", priceUSD: 99.99, contents: { gold: 3000000, trainingPoints: 30000, soulGins: 5000, beakCoins: 1000, bait: 250, epicSkins: 5, mythicPetEggs: 2, eliteRecipe: 1, runes: 50, mysticShards: 2, conquerorBanner: true, petBondBoost48h: true } },
-  ];
-
+  // ===== $VALOR SHOP =====
+  // The catalog lives in @shared/valor-shop so the UI and the grants can't drift.
   app.get("/api/valor-shop/bundles", (_req, res) => {
-    res.json({ bundles: VALOR_BUNDLES });
+    res.json({
+      packs: VALOR_SHOP_PACKS.map((pack) => ({ ...pack, contents: valorPackContents(pack) })),
+    });
   });
 
-  app.post("/api/valor-shop/purchase", async (req, res) => {
+  app.post("/api/valor-shop/purchase", authMiddleware, async (req: AuthRequest, res) => {
+    let body: { packId: string };
     try {
-      const { accountId, bundleId } = req.body;
-      const bundle = VALOR_BUNDLES.find(b => b.id === bundleId);
-      if (!bundle) {
-        return res.status(404).json({ error: "Bundle not found" });
+      body = z.object({ packId: z.string().min(1) }).parse(req.body ?? {});
+    } catch {
+      return res.status(400).json({ error: "Invalid purchase request" });
+    }
+
+    const pack = getValorPack(body.packId);
+    if (!pack) {
+      return res.status(404).json({ error: "Pack not found" });
+    }
+
+    const accountId = req.user!.id;
+
+    // Guild packs deposit into a guild bank — without a guild there is nothing
+    // to deposit into, and the gold must not leak into a personal purse.
+    if (pack.items.some((item) => item.kind === "guildGold")) {
+      const membership = await storage.getGuildMember(accountId);
+      if (!membership) {
+        return res.status(400).json({ error: "Join a guild before purchasing guild packs" });
       }
-      
+    }
+
+    // Deduct atomically so two purchases can never overdraw the balance.
+    const [spent] = await db.update(accounts)
+      .set({ valorTokens: sql`${accounts.valorTokens} - ${pack.priceValor}` })
+      .where(and(eq(accounts.id, accountId), gte(accounts.valorTokens, pack.priceValor)))
+      .returning({ valorTokens: accounts.valorTokens });
+
+    if (!spent) {
+      const current = await storage.getAccount(accountId);
+      return res.status(400).json({
+        error: "Insufficient $Valor tokens",
+        required: pack.priceValor,
+        current: current?.valorTokens || 0,
+      });
+    }
+    evictAccountCache(accountId);
+
+    try {
       const account = await storage.getAccount(accountId);
-      if (!account) {
-        return res.status(404).json({ error: "Account not found" });
-      }
-      
-      // Calculate cost in valor tokens (1 $Valor token = $1 USD)
-      const valorCost = Math.ceil(bundle.priceUSD);
-      const currentValor = account.valorTokens || 0;
-      
-      if (currentValor < valorCost) {
-        return res.status(400).json({ 
-          error: "Insufficient $Valor tokens", 
-          required: valorCost, 
-          current: currentValor 
-        });
-      }
-      
-      const contents = bundle.contents as any;
-      const updates: any = {
-        valorTokens: currentValor - valorCost, // Deduct valor tokens
-      };
+      if (!account) throw new Error("Account not found");
+
+      const updates: Record<string, any> = {};
       const grantedItems: string[] = [];
-      
-      // Currency rewards
-      if (contents.gold) {
-        updates.gold = (account.gold || 0) + contents.gold;
-        grantedItems.push(`${contents.gold.toLocaleString()} Gold`);
-      }
-      if (contents.trainingPoints) {
-        updates.trainingPoints = (account.trainingPoints || 0) + contents.trainingPoints;
-        grantedItems.push(`${contents.trainingPoints} Training Points`);
-      }
-      if (contents.soulGins) {
-        updates.soulGins = (account.soulGins || 0) + contents.soulGins;
-        grantedItems.push(`${contents.soulGins} Soul Gins`);
-      }
-      if (contents.beakCoins) {
-        updates.beakCoins = (account.beakCoins || 0) + contents.beakCoins;
-        grantedItems.push(`${contents.beakCoins} Beak Coins`);
-      }
-      if (contents.runes) {
-        updates.runes = (account.runes || 0) + contents.runes;
-        grantedItems.push(`${contents.runes} Runes`);
-      }
-      if (contents.bait) {
-        updates.bait = (account.bait || 0) + contents.bait;
-        grantedItems.push(`${contents.bait} Fishing Bait`);
-      }
-      if (contents.craftingMats) {
-        updates.craftingMats = (account.craftingMats || 0) + contents.craftingMats;
-        grantedItems.push(`${contents.craftingMats} Crafting Materials`);
-      }
-      if (contents.mysticShards) {
-        updates.mysticShards = (account.mysticShards || 0) + contents.mysticShards;
-        grantedItems.push(`${contents.mysticShards} Mystic Shards`);
-      }
-      
-      // Pet Eggs - Auto-hatch into pets immediately
-      const hatchEggs = async (count: number, eggType: string) => {
-        const tierChances: Record<string, Record<string, number>> = {
-          basic: { common: 0.5, uncommon: 0.35, rare: 0.12, epic: 0.03 },
-          rare: { common: 0.1, uncommon: 0.4, rare: 0.35, epic: 0.15 },
-          epic: { common: 0, uncommon: 0.1, rare: 0.5, epic: 0.4 },
-          mythic: { common: 0, uncommon: 0, rare: 0.2, epic: 0.5, mythic: 0.3 },
-        };
-        const chances = tierChances[eggType] || tierChances.basic;
-        const elements = Object.keys(PET_NAMES_BY_ELEMENT);
-        const tierMultipliers: Record<string, number> = { common: 1, uncommon: 1.5, rare: 2, epic: 3, mythic: 5 };
-        
-        for (let i = 0; i < count; i++) {
-          const roll = Math.random();
-          let tier = "common";
-          let cumulative = 0;
-          for (const [t, chance] of Object.entries(chances)) {
-            cumulative += chance;
-            if (roll < cumulative) { tier = t; break; }
-          }
-          
-          const element = elements[Math.floor(Math.random() * elements.length)] as keyof typeof PET_NAMES_BY_ELEMENT;
-          const names = PET_NAMES_BY_ELEMENT[element];
-          const name = names[Math.floor(Math.random() * names.length)];
-          const mult = tierMultipliers[tier] || 1;
-          
-          await storage.createPet({
-            accountId,
-            name,
-            tier: "egg",
-            element: element as any,
-            elements: [element] as any,
-            stats: {
-              Str: Math.floor((1 + Math.random() * 2) * mult),
-              Spd: Math.floor((1 + Math.random() * 2) * mult),
-              Luck: Math.floor((1 + Math.random() * 2) * mult),
-              ElementalPower: Math.floor((1 + Math.random() * 2) * mult),
-            },
-            exp: 0,
-            bondLevel: 1,
-            skin: "default",
-          });
-          recordValorpediaDiscovery(accountId, "pets", (element as string).toLowerCase());
-          grantedItems.push(`${tier} ${element} pet: ${name}`);
-        }
+      const bump = (field: string, amount: number) => {
+        const base = updates[field] !== undefined ? updates[field] : ((account as any)[field] || 0);
+        updates[field] = base + amount;
       };
-      
-      if (contents.petEggs) {
-        await hatchEggs(contents.petEggs, "basic");
-      }
-      if (contents.rarePetEggs) {
-        await hatchEggs(contents.rarePetEggs, "rare");
-      }
-      if (contents.epicPetEggs) {
-        await hatchEggs(contents.epicPetEggs, "epic");
-      }
-      if (contents.mythicPetEggs) {
-        await hatchEggs(contents.mythicPetEggs, "mythic");
-      }
-      
-      // Skin Tickets
-      if (contents.skins) {
-        updates.skinTickets = (account.skinTickets || 0) + contents.skins;
-        grantedItems.push(`${contents.skins} Skin Ticket(s)`);
-      }
-      if (contents.rareSkins) {
-        updates.rareSkinTickets = (account.rareSkinTickets || 0) + contents.rareSkins;
-        grantedItems.push(`${contents.rareSkins} Rare Skin Ticket(s)`);
-      }
-      if (contents.epicSkins) {
-        updates.epicSkinTickets = (account.epicSkinTickets || 0) + contents.epicSkins;
-        grantedItems.push(`${contents.epicSkins} Epic Skin Ticket(s)`);
-      }
-      if (contents.mythicSkins) {
-        updates.mythicSkinTickets = (account.mythicSkinTickets || 0) + contents.mythicSkins;
-        grantedItems.push(`${contents.mythicSkins} Mythic Skin Ticket(s)`);
-      }
-      
-      // Temporary Buffs (VIP, Hero Aura, Pet Bond Boost)
-      const activeBuffs = [...(account.activeBuffs || [])];
-      const now = new Date();
-      
-      if (contents.heroAura7d) {
-        const expiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "hero_aura", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Hero Aura (7 days)");
-      }
-      if (contents.petBondBoost24h) {
-        const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "pet_bond_boost", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Pet Bond Boost (24 hours)");
-      }
-      if (contents.petBondBoost48h) {
-        const expiresAt = new Date(now.getTime() + 48 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "pet_bond_boost", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Pet Bond Boost (48 hours)");
-      }
-      if (contents.conquerorBanner) {
-        const expiresAt = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-        activeBuffs.push({ id: "conqueror_banner", expiresAt: expiresAt.toISOString() });
-        grantedItems.push("Conqueror Banner (30 days)");
-      }
-      
-      if (activeBuffs.length > (account.activeBuffs || []).length) {
-        updates.activeBuffs = activeBuffs;
-      }
-      
-      // VIP Status (30 days from purchase or current expiration)
-      if (contents.vipStatus30d) {
-        const currentVip = account.vipUntil ? new Date(account.vipUntil) : now;
-        const baseDate = currentVip > now ? currentVip : now;
-        updates.vipUntil = new Date(baseDate.getTime() + 30 * 24 * 60 * 60 * 1000);
-        grantedItems.push("VIP Status (30 days)");
-      }
-      
-      // Unlock specific skins
-      if (contents.mountSkins || contents.epicPetSkins) {
-        const unlockedSkins = [...(account.unlockedSkins || [])];
-        if (contents.mountSkins) {
-          unlockedSkins.push("random_mount_skin_" + Date.now());
-          grantedItems.push(`${contents.mountSkins} Mount Skin(s)`);
+
+      for (const item of pack.items) {
+        switch (item.kind) {
+          case "gold":
+          case "trainingPoints":
+          case "soulGins":
+          case "beakCoins":
+          case "runes":
+          case "bait":
+          case "craftingMats":
+          case "mysticShards":
+          case "soulShards":
+          case "rubies":
+          case "unityCoins":
+          case "reviveTokens":
+            bump(item.kind, item.amount);
+            grantedItems.push(valorItemLabel(item));
+            break;
+
+          case "skinTickets": {
+            const field = item.rarity === "mythic" ? "mythicSkinTickets"
+              : item.rarity === "epic" ? "epicSkinTickets"
+              : item.rarity === "rare" ? "rareSkinTickets"
+              : "skinTickets";
+            bump(field, item.amount);
+            grantedItems.push(valorItemLabel(item));
+            break;
+          }
+
+          case "gear": {
+            const { ALL_ITEMS } = await import("@/lib/items-data");
+            const pool = ALL_ITEMS.filter((entry) => entry.tier === item.tier);
+            if (pool.length === 0) throw new Error(`No ${item.tier} items in the catalog`);
+            for (let n = 0; n < item.amount; n++) {
+              const gear = pool[Math.floor(Math.random() * pool.length)];
+              await storage.addToInventory({
+                accountId,
+                itemId: gear.id,
+                stats: (gear.stats || {}) as any,
+                purchasedAt: new Date(),
+              } as any);
+              grantedItems.push(gear.name || valorItemLabel(item));
+            }
+            break;
+          }
+
+          case "petEgg": {
+            const tierChances: Record<string, Record<string, number>> = {
+              basic: { common: 0.5, uncommon: 0.35, rare: 0.12, epic: 0.03 },
+              rare: { common: 0.1, uncommon: 0.4, rare: 0.35, epic: 0.15 },
+              epic: { common: 0, uncommon: 0.1, rare: 0.5, epic: 0.4 },
+              mythic: { common: 0, uncommon: 0, rare: 0.2, epic: 0.5, mythic: 0.3 },
+            };
+            const chances = tierChances[item.egg];
+            const elements = Object.keys(PET_NAMES_BY_ELEMENT);
+            const tierMultipliers: Record<string, number> = { common: 1, uncommon: 1.5, rare: 2, epic: 3, mythic: 5 };
+
+            for (let n = 0; n < item.amount; n++) {
+              const roll = Math.random();
+              let tier = "common";
+              let cumulative = 0;
+              for (const [t, chance] of Object.entries(chances)) {
+                cumulative += chance;
+                if (roll < cumulative) { tier = t; break; }
+              }
+
+              const element = elements[Math.floor(Math.random() * elements.length)] as keyof typeof PET_NAMES_BY_ELEMENT;
+              const names = PET_NAMES_BY_ELEMENT[element];
+              const name = names[Math.floor(Math.random() * names.length)];
+              const mult = tierMultipliers[tier] || 1;
+
+              await storage.createPet({
+                accountId,
+                name,
+                tier: "egg",
+                element: element as any,
+                elements: [element] as any,
+                stats: {
+                  Str: Math.floor((1 + Math.random() * 2) * mult),
+                  Spd: Math.floor((1 + Math.random() * 2) * mult),
+                  Luck: Math.floor((1 + Math.random() * 2) * mult),
+                  ElementalPower: Math.floor((1 + Math.random() * 2) * mult),
+                },
+                exp: 0,
+                bondLevel: 1,
+                skin: "default",
+              } as any);
+              recordValorpediaDiscovery(accountId, "pets", (element as string).toLowerCase());
+              grantedItems.push(`${tier} ${element} pet: ${name}`);
+            }
+            break;
+          }
+
+          case "skin": {
+            const owned = new Set<string>(updates.unlockedSkins || account.unlockedSkins || []);
+            const fullSkinId = `${item.category}_${item.skinId}`;
+            if (owned.has(fullSkinId)) {
+              grantedItems.push(`${item.name} Skin (already owned)`);
+            } else {
+              owned.add(fullSkinId);
+              updates.unlockedSkins = Array.from(owned);
+              grantedItems.push(`${item.name} Skin`);
+            }
+            break;
+          }
+
+          case "title": {
+            const { playerTitles: ptTable } = await import("@shared/schema");
+            const [existingTitle] = await db.select().from(ptTable)
+              .where(and(eq(ptTable.accountId, accountId), eq(ptTable.titleId, item.titleId)));
+            if (existingTitle) {
+              grantedItems.push(`Title: ${item.name} (already owned)`);
+            } else {
+              await db.insert(ptTable).values({
+                accountId,
+                titleId: item.titleId,
+                category: "event",
+                name: item.name,
+              });
+              grantedItems.push(`Title: ${item.name}`);
+            }
+            break;
+          }
+
+          case "guildGold": {
+            const member = await storage.getGuildMember(accountId);
+            const guild = member ? await storage.getGuild(member.guildId) : undefined;
+            if (!guild) throw new Error("Guild not found for guild deposit");
+            await db.update(guildsTable)
+              .set({ bank: { ...guild.bank, gold: (guild.bank?.gold || 0) + item.amount } })
+              .where(eq(guildsTable.id, guild.id));
+            grantedItems.push(`${item.amount.toLocaleString()} Gold to ${guild.name}'s bank`);
+            break;
+          }
+
+          case "vipDays": {
+            const now = new Date();
+            const currentVip = account.vipUntil ? new Date(account.vipUntil) : now;
+            const baseDate = currentVip > now ? currentVip : now;
+            updates.vipUntil = new Date(baseDate.getTime() + item.days * 24 * 60 * 60 * 1000);
+            grantedItems.push(`VIP Status (${item.days} days)`);
+            break;
+          }
         }
-        if (contents.epicPetSkins) {
-          unlockedSkins.push("random_epic_pet_skin_" + Date.now());
-          grantedItems.push(`${contents.epicPetSkins} Epic Pet Skin(s)`);
-        }
-        updates.unlockedSkins = unlockedSkins;
       }
-      
-      // Special items just get noted
-      if (contents.eliteRecipe) {
-        grantedItems.push(`${contents.eliteRecipe} Elite Recipe(s)`);
+
+      if (Object.keys(updates).length > 0) {
+        await storage.updateAccount(accountId, updates as any);
       }
-      
-      await storage.updateAccount(accountId, updates);
-      
+
       await storage.createActivityFeed({
         type: "shop_purchase",
-        message: `${account.username} purchased ${bundle.name}!`,
-        metadata: { bundleId, grantedItems },
+        message: `${account.username} purchased ${pack.name} for ${pack.priceValor.toLocaleString()} $Valor!`,
+        metadata: { packId: pack.id, grantedItems },
       });
 
-      // Honour Hall: First valor token spend
+      // Honour Hall: first valor token spend
       const valorClaimed = await checkAndClaimOnValorSpend(accountId, account.username, account.race);
       if (valorClaimed.length > 0) {
         broadcastToAllPlayers("serverAchievement", {
@@ -13549,7 +13535,7 @@ export async function registerRoutes(
       }
 
       // Honour Hall: gold milestone (if gold was granted)
-      if (contents.gold) {
+      if (pack.items.some((item) => item.kind === "gold")) {
         const updatedAccount = await storage.getAccount(accountId);
         if (updatedAccount) {
           const goldClaimed = await checkAndClaimOnGold(accountId, updatedAccount.username, updatedAccount.race, updatedAccount.gold || 0);
@@ -13567,10 +13553,21 @@ export async function registerRoutes(
           }
         }
       }
-      
-      res.json({ success: true, bundle: bundle.name, grantedItems });
+
+      res.json({
+        success: true,
+        pack: pack.name,
+        grantedItems,
+        valorTokens: spent.valorTokens,
+      });
     } catch (error) {
-      res.status(500).json({ error: "Failed to process purchase" });
+      console.error("Valor shop purchase error:", error);
+      // Refund so a failed grant never costs the player $Valor.
+      await db.update(accounts)
+        .set({ valorTokens: sql`${accounts.valorTokens} + ${pack.priceValor}` })
+        .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
+      res.status(500).json({ error: "Purchase failed — your $Valor has been refunded" });
     }
   });
 
