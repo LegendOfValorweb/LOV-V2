@@ -10,16 +10,37 @@ import bcrypt from "bcryptjs";
 // Roster: the four founding rivals plus ten rivals for every playable race,
 // ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
 const FOUNDING_NPCS = [
-  { username: "KiraThornwood", password: "npc_kira_2024", powerLevel: 1.0, race: "elf",       gender: "female" },
-  { username: "VexBlackmoor",  password: "npc_vex_2024",  powerLevel: 0.7, race: "demon",     gender: "male"   },
-  { username: "MagnusIronforge", password: "npc_magnus_2024", powerLevel: 0.4, race: "dwarf",   gender: "male"   },
-  { username: "LyraStorm",     password: "npc_lyra_2024", powerLevel: 0.0, race: "elemental", gender: "female" },
+  { username: "ZeroChill",      password: "npc_zerochill_2024",      powerLevel: 1.0, race: "elf",       gender: "female" },
+  { username: "Rektangle",      password: "npc_rektangle_2024",      powerLevel: 0.7, race: "demon",     gender: "male"   },
+  { username: "IronMike",       password: "npc_ironmike_2024",       powerLevel: 0.4, race: "dwarf",     gender: "male"   },
+  { username: "MainCharacter",  password: "npc_maincharacter_2024",  powerLevel: 0.0, race: "elemental", gender: "female" },
 ];
 
-// Ten gamer-style handles per race — no underscores, so rivals read like real
-// players instead of labelled NPCs. The index also decides the NPC's rank in
-// that race's ladder.
+// Ten handles per race, taken from the community name list: the mix of
+// leetspeak, lowercase tags, numbers and underscores real players use, so the
+// roster reads like a normal leaderboard. The index also decides the NPC's rank
+// in that race's ladder.
 const RACE_NPC_HANDLES: Record<string, string[]> = {
+  human:     ["noobslayer", "Favion", "xXdarkxX", "mikeyplays", "Zyrex", "tryhard_tom", "lagg", "Kaelo", "yourmomsaimbot", "Brevik"],
+  elf:       ["ezclap", "Jaxxon", "soggytoast", "Valkor", "n00bmaster69", "Teqzy", "ihateyou2", "Draven_", "Mxrcus", "potato_aim"],
+  dwarf:     ["Zenko", "camper_carl", "Vixen", "Thorne", "afk_andy", "Rylo", "bigdaddy_k", "Nexon", "gg_ez", "Kyzer"],
+  orc:       ["quickmaths", "Loxley", "sweatlord", "Dexo", "Crypt", "justhere4fun", "Mavrik", "trashcan", "Elyx", "oneshot"],
+  beastfolk: ["Blaze_", "Tobz", "lowkey", "Orvyn", "shrekt", "Zaiden", "Pwnz", "Kuro", "mrnobody", "Fenrik"],
+  mystic:    ["ratio", "Jolt", "dadgamer42", "Skyz", "Wrenn", "hotpocket", "Axil", "c4ndy", "Revan", "bigbrain"],
+  fae:       ["Nyx", "Slayr", "tilted", "Cado", "Q_Q", "Marz", "unlucky", "Vexx", "dogwater", "Ashen"],
+  elemental: ["timmy_2k", "Rook", "Zephyr_", "iBeast", "Kodiak", "smurf_alt", "Lynx", "badluckbrian", "Onyx_", "Haze"],
+  undead:    ["rektyou", "Tyro", "l1l1l", "Soren", "pingspike", "Dax", "cheeseburger", "Vlad", "noscopekid", "Kairo"],
+  demon:     ["bot_lobby", "Ember", "sadboi", "Tazz", "Hydra", "nolifer", "Jinx_", "Grimm", "Zed", "fatfinger"],
+  draconic:  ["Cyra", "lootgoblin", "Arlo", "muted", "Kratos_jr", "Vanta", "lil_sweat", "Bane_", "Neko", "tbag_king"],
+  celestial: ["Ryker", "casualdad", "Zorin", "whiff", "Hawke", "mrbeans_", "Pyro", "reportme", "Lucan", "Dusty"],
+  aquatic:   ["heal_pls", "Kez", "goblin_mode", "Stryker", "no_u", "Juno", "bronze4life", "Rhett", "Tilt", "ratkid"],
+  titan:     ["Mako", "spawnkilled", "Fynn", "yeet", "Cobalt", "Tovi", "clutchless", "Brixx", "sleepyjoe", "Quill"],
+};
+
+// Handles the previous roster generation used, index-matched to the roster
+// above, so existing NPC accounts are renamed in place (keeping their progress
+// and guild) instead of being duplicated.
+const PREVIOUS_HANDLES: Record<string, string[]> = {
   human:     ["SilentCedric", "LadyDaria", "Garr1ck", "HelenaRage", "EdricStorm", "FreyaBlade", "IsoldeVeil", "JorahGrim", "AldricNova", "BrienneWolfe"],
   elf:       ["AelireMoon", "CaelithVale", "ElowenFrost", "FaenorSky", "IlyanaStar", "LethariShade", "MaerwenDew", "NimrielSong", "SilvanThorn", "ThalionWind"],
   dwarf:     ["BalgarStone", "DagnirForge", "FaldurAxe", "GrimnaGold", "HjalmarDeep", "KorganIron", "MordraAnvil", "NorgrimCrag", "ThrainEmber", "UlfgarBeard"],
@@ -93,14 +114,18 @@ const RACE_NPCS = Object.entries(RACE_NPC_HANDLES).flatMap(([race, handles]) =>
 // its account when both generations exist).
 function legacyRenamePairs(): [legacy: string, current: string][] {
   const pairs: [string, string][] = [
-    ["Guardian_Kira", "KiraThornwood"],
-    ["Shadow_Vex", "VexBlackmoor"],
-    ["Iron_Magnus", "MagnusIronforge"],
-    ["Storm_Lyra", "LyraStorm"],
-    ["Kira_Thornwood", "KiraThornwood"],
-    ["Vex_Blackmoor", "VexBlackmoor"],
-    ["Magnus_Ironforge", "MagnusIronforge"],
-    ["Lyra_Storm", "LyraStorm"],
+    ["Guardian_Kira", "ZeroChill"],
+    ["Shadow_Vex", "Rektangle"],
+    ["Iron_Magnus", "IronMike"],
+    ["Storm_Lyra", "MainCharacter"],
+    ["Kira_Thornwood", "ZeroChill"],
+    ["Vex_Blackmoor", "Rektangle"],
+    ["Magnus_Ironforge", "IronMike"],
+    ["Lyra_Storm", "MainCharacter"],
+    ["KiraThornwood", "ZeroChill"],
+    ["VexBlackmoor", "Rektangle"],
+    ["MagnusIronforge", "IronMike"],
+    ["LyraStorm", "MainCharacter"],
   ];
 
   for (const [race, handles] of Object.entries(RACE_NPC_HANDLES)) {
@@ -108,6 +133,7 @@ function legacyRenamePairs(): [legacy: string, current: string][] {
       const first = LEGACY_FIRST_NAMES[race][index];
       pairs.push([`${LEGACY_PREFIXES[index]}_${first}`, handle]);
       pairs.push([`${first}_${LEGACY_SURNAMES[race][index]}`, handle]);
+      pairs.push([PREVIOUS_HANDLES[race][index], handle]);
     });
   }
 

@@ -68,6 +68,27 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
   next();
 }
 
+// Attaches the session account when a valid token is present, but never rejects
+// the request. Used by routes that are open to players yet behave differently
+// for an admin (e.g. the admin player editor).
+export async function optionalAuthMiddleware(req: AuthRequest, _res: Response, next: NextFunction) {
+  let token: string | undefined;
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    token = authHeader.slice(7);
+  } else {
+    token = req.cookies?.[COOKIE_NAME] ?? readCookie(req, COOKIE_NAME);
+  }
+  if (token) {
+    const decoded = verifyToken(token);
+    if (decoded) {
+      const account = await storage.getAccount(decoded.id);
+      if (account) req.user = account;
+    }
+  }
+  next();
+}
+
 export function adminMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
   if (req.user?.role !== "admin") {
     return res.status(403).json({ error: "Forbidden", message: "Admin access required" });
