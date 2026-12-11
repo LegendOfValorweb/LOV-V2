@@ -145,7 +145,15 @@ railway up
 
 `railway.json` and `nixpacks.toml` are already configured: build `npm run build`, start `npm run start`, health check `/api/health`. Add a PostgreSQL database and set `DATABASE_URL`, `JWT_SECRET`, `GOOGLE_API_KEY` and `NODE_ENV=production`.
 
-The schema is created automatically on first boot: `npm start` runs `script/ensure-db.mjs`, which pushes the Drizzle schema while the database is still empty, so a fresh database never starts without tables (no manual `npm run db:push` needed). Once the schema exists the step does nothing, so later deploys never auto-apply destructive schema changes to live player data.
+The schema is created automatically on first boot: `npm start` runs `script/ensure-db.mjs`, which applies the SQL in `migrations/` while the database is still empty, so a fresh database never starts without tables (no manual `npm run db:push` needed). Once the schema exists the step does nothing, so later deploys never auto-apply destructive schema changes to live player data.
+
+The tables are always created in the `public` schema, and the server pins every connection to `public` (`search_path=public`). That matters on managed databases whose role name matches an existing schema — Postgres searches `"$user"` before `public`, so a leftover `LOV` schema from an earlier deploy would otherwise shadow the real tables and every query would fail with `relation "accounts" does not exist`.
+
+After changing `shared/schema.ts`, regenerate the SQL before deploying:
+
+```bash
+npm run db:generate   # writes a new file in migrations/
+```
 
 ---
 
