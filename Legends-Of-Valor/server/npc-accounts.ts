@@ -116,7 +116,15 @@ function legacyRenamePairs(): [legacy: string, current: string][] {
 
 export const NPC_PLAYERS = [...FOUNDING_NPCS, ...RACE_NPCS];
 
-export const NPC_GUILD_NAME = "The Eternal Watch";
+// Rivals are spread over many small guilds (max four each) so they look like
+// independent player guilds instead of one obvious NPC block.
+export const NPC_GUILD_SIZE = 4;
+const GUILD_PREFIXES = ["Iron", "Shadow", "Crimson", "Frost", "Storm", "Obsidian"];
+const GUILD_SUFFIXES = ["Vanguard", "Covenant", "Order", "Legion", "Wardens", "Syndicate"];
+export const NPC_GUILD_NAMES = [
+  "The Eternal Watch",
+  ...GUILD_PREFIXES.flatMap(prefix => GUILD_SUFFIXES.map(suffix => `${prefix} ${suffix}`)),
+].slice(0, Math.ceil(NPC_PLAYERS.length / NPC_GUILD_SIZE));
 
 // Check if account is an NPC
 export function isNPCAccount(username: string): boolean {
@@ -155,6 +163,60 @@ async function removeStaleNPCDuplicates(): Promise<void> {
     await storage.deleteAccount(stale.id);
     console.log(`[NPC] Removed stale NPC account: ${legacy}`);
   }
+}
+
+// Place the roster into small rival guilds (max NPC_GUILD_SIZE each).
+async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
+  const byName = new Map((await storage.getAllGuilds()).map(g => [g.name, g]));
+  const plannedGuildIds = new Set<string>();
+  let changed = 0;
+
+  for (let i = 0; i < npcAccountIds.length; i += NPC_GUILD_SIZE) {
+    const roster = npcAccountIds.slice(i, i + NPC_GUILD_SIZE);
+    const name = NPC_GUILD_NAMES[Math.floor(i / NPC_GUILD_SIZE)];
+    if (!name || roster.length === 0) continue;
+
+    let guild = byName.get(name);
+    if (!guild) {
+      guild = await storage.createGuild({ name, masterId: roster[0] });
+      byName.set(name, guild);
+      changed++;
+      console.log(`[NPC] Created NPC guild: ${name}`);
+    }
+    plannedGuildIds.add(guild.id);
+
+    const members = new Set((await storage.getGuildMembers(guild.id)).map(m => m.accountId));
+    for (const id of roster) {
+      if (id === guild.masterId) {
+        // The master is not a member row; drop any stale membership elsewhere.
+        if (await storage.getGuildMember(id)) {
+          await storage.removeGuildMember(id);
+          changed++;
+        }
+        continue;
+      }
+      if (members.has(id)) continue;
+      // An account can only hold one guild row, so leave the old guild first.
+      await storage.removeGuildMember(id);
+      await storage.addGuildMember({ guildId: guild.id, accountId: id });
+      changed++;
+    }
+  }
+
+  // NPCs left in a guild outside the plan (e.g. the old single NPC guild) leave it.
+  const npcIds = new Set(npcAccountIds);
+  for (const guild of Array.from(byName.values())) {
+    if (plannedGuildIds.has(guild.id)) continue;
+    for (const member of await storage.getGuildMembers(guild.id)) {
+      if (npcIds.has(member.accountId)) {
+        await storage.removeGuildMember(member.accountId);
+        changed++;
+      }
+    }
+  }
+
+  // Cached leaderboards still describe the old guild layout.
+  if (changed > 0) await db.delete(leaderboardCache);
 }
 
 // Initialize NPC accounts and guild
@@ -203,38 +265,14 @@ export async function initializeNPCAccounts() {
     npcAccountIds.push(account.id);
   }
   
-  // Check if NPC guild exists
-  const guilds = await storage.getAllGuilds();
-  let npcGuild = guilds.find(g => g.name === NPC_GUILD_NAME);
-  
-  if (!npcGuild && npcAccountIds.length > 0) {
-    // Create NPC guild with first NPC as master
-    npcGuild = await storage.createGuild({
-      name: NPC_GUILD_NAME,
-      masterId: npcAccountIds[0],
-    });
-    console.log(`[NPC] Created NPC guild: ${NPC_GUILD_NAME}`);
-  }
-
-  // Keep the guild roster in sync — new rivals join even when the guild already exists.
-  if (npcGuild) {
-    const members = await storage.getGuildMembers(npcGuild.id);
-    const memberIds = new Set(members.map(m => m.accountId));
-    let added = 0;
-    for (const id of npcAccountIds) {
-      if (id === npcGuild.masterId || memberIds.has(id)) continue;
-      await storage.addGuildMember({ guildId: npcGuild.id, accountId: id });
-      added++;
-    }
-    if (added > 0) console.log(`[NPC] Added ${added} NPC(s) to ${NPC_GUILD_NAME}`);
-  }
+  await syncNPCGuilds(npcAccountIds);
   
   console.log("[NPC] NPC initialization complete");
   
   // Scale NPC stats based on player stats range
   await scaleNPCStats();
   
-  return { npcAccountIds, npcGuild };
+  return { npcAccountIds };
 }
 
 // Scale NPC stats to match player power range
@@ -270,24 +308,24 @@ export async function scaleNPCStats() {
       const account = await storage.getAccountByUsername(npc.username);
       if (!account) continue;
       
-      // Calculate target power for this NPC
-      const targetPower = powerRange > 0 
-        ? minPower + (powerRange * npc.powerLevel)
-        : minPower;
+      // No rival may ever out-power the strongest real player.
+      const targetPower = Math.min(
+        maxPower,
+        powerRange > 0 ? minPower + (powerRange * npc.powerLevel) : minPower,
+      );
       
-      // Distribute power across stats (slightly varied for flavor)
-      const baseStat = Math.floor(targetPower / 5);
-      const newStats = {
-        Str: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Def: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Spd: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Int: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Luck: Math.max(10, baseStat + Math.floor(Math.random() * 5)),
-        Pot: 0,
-      };
+      // Spread the power evenly, then hand the leftover points out for flavor.
+      // The stat total never exceeds the target (and so never the strongest player).
+      const baseStat = Math.max(10, Math.floor(targetPower / 5));
+      const newStats = { Str: baseStat, Def: baseStat, Spd: baseStat, Int: baseStat, Luck: baseStat, Pot: 0 };
+      const statKeys = ["Str", "Def", "Spd", "Int", "Luck"] as const;
+      for (let leftover = Math.floor(targetPower) - baseStat * 5; leftover > 0; leftover--) {
+        newStats[statKeys[Math.floor(Math.random() * statKeys.length)]]++;
+      }
       
       await storage.updateAccount(account.id, { stats: newStats });
-      console.log(`[NPC] Scaled ${npc.username} to power ${targetPower} (${npc.powerLevel * 100}%)`);
+      const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
+      console.log(`[NPC] Scaled ${npc.username} to power ${total} (${npc.powerLevel * 100}%)`);
     }
     
     console.log("[NPC] NPC stats scaling complete");
@@ -311,49 +349,61 @@ export async function autoAcceptNPCChallenge(challengeId: string) {
   return true;
 }
 
-// NPC progression - called periodically to make NPCs progress through NPC tower
+// NPC progression - called periodically so rivals visibly keep playing
 export async function progressNPCAccounts() {
   for (const npc of NPC_PLAYERS) {
     const account = await storage.getAccountByUsername(npc.username);
     if (!account) continue;
     
-    // Random chance to progress (simulate playing)
-    const progressChance = Math.random();
-    if (progressChance < 0.3) { // 30% chance each tick
-      let newLevel = account.npcLevel + 1;
-      let newFloor = account.npcFloor;
-      
-      if (newLevel > 100) {
-        newLevel = 1;
-        newFloor = Math.min(newFloor + 1, 50);
-      }
-      
-      // NPCs don't progress past floor 25 to keep them beatable
-      if (newFloor <= 25) {
-        await storage.updateNpcProgress(account.id, newFloor, newLevel);
-        
-        // Small chance to gain training points
-        if (Math.random() < 0.2) {
-          await storage.updateAccount(account.id, {
-            trainingPoints: account.trainingPoints + Math.floor(Math.random() * 100) + 10,
-          });
-        }
-      }
+    // Rivals play most ticks: climb the tower, bank loot, win and lose fights.
+    if (Math.random() > 0.75) continue;
+    
+    let newLevel = account.npcLevel + 1;
+    let newFloor = account.npcFloor;
+    
+    if (newLevel > 100) {
+      newLevel = 1;
+      newFloor = Math.min(newFloor + 1, 50);
     }
+    
+    // NPCs don't progress past floor 25 to keep them beatable
+    if (newFloor > 25) continue;
+    
+    await storage.updateNpcProgress(account.id, newFloor, newLevel);
+    await storage.updateAccount(account.id, {
+      trainingPoints: account.trainingPoints + Math.floor(Math.random() * 100) + 10,
+      gold: account.gold + Math.floor(Math.random() * 500) + 50,
+      wins: account.wins + (Math.random() < 0.6 ? 1 : 0),
+      losses: account.losses + (Math.random() < 0.25 ? 1 : 0),
+    });
   }
+
+  // Cached boards would otherwise hide the rivals' activity for up to a day.
+  await db.delete(leaderboardCache);
 }
 
-// Start NPC progression loop (runs every 5 minutes)
+// Start NPC progression loop (runs every 2 minutes)
 let npcProgressionInterval: NodeJS.Timeout | null = null;
+let npcTicks = 0;
 
 export function startNPCProgressionLoop() {
   if (npcProgressionInterval) return;
   
-  npcProgressionInterval = setInterval(() => {
+  const tick = () => {
     progressNPCAccounts().catch(err => {
       console.error("[NPC] Progression error:", err);
     });
-  }, 5 * 60 * 1000); // Every 5 minutes
+    // Re-apply the power ceiling now and then so rivals never creep past the
+    // strongest real player as the ladder grows.
+    if (++npcTicks % 15 === 0) {
+      scaleNPCStats().catch(err => {
+        console.error("[NPC] Scaling error:", err);
+      });
+    }
+  };
+  
+  npcProgressionInterval = setInterval(tick, 2 * 60 * 1000); // Every 2 minutes
+  tick();
   
   console.log("[NPC] Started NPC progression loop");
 }
