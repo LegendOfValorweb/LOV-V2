@@ -116,7 +116,7 @@ import {
 } from "@shared/schema";
 
 const MAX_PLAYERS = 999999; // Unlimited server capacity
-const MAX_PLAYERS_PER_RACE = 20; // Max 20 players per race
+const MAX_PLAYERS_PER_RACE = 50; // Max 50 players per race
 const SESSION_TIMEOUT = 30 * 60 * 1000; // 30 minutes of inactivity
 const SLEEP_TIMEOUT = 60 * 60 * 1000; // 60 minutes of inactivity to sleep the app
 
@@ -850,7 +850,7 @@ export async function registerRoutes(
           });
         }
 
-        // Check if the selected race is still available (max 2 per race)
+        // Check if the selected race is still available (max 50 per race)
         const raceCount = await db.select({
           count: sql<number>`count(*)::int`,
         })
