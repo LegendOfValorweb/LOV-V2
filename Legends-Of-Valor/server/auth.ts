@@ -24,6 +24,16 @@ export function verifyToken(token: string): any {
   }
 }
 
+function readCookie(req: Request, name: string): string | undefined {
+  const header = req.headers.cookie;
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
 export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
   // Accept token from Authorization Bearer header (cross-origin) or cookie (same-origin)
   let token: string | undefined;
@@ -31,7 +41,7 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
   if (authHeader && authHeader.startsWith("Bearer ")) {
     token = authHeader.slice(7);
   } else {
-    token = req.cookies?.[COOKIE_NAME];
+    token = req.cookies?.[COOKIE_NAME] ?? readCookie(req, COOKIE_NAME);
   }
   
   if (!token) {

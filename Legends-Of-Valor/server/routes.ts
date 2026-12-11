@@ -69,7 +69,7 @@ import { eq, sql, and, lt, lte, gt, gte, ne, desc, inArray } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getActiveWorldBoss, spawnWorldBoss, recordBossDamage, MAX_ATTACKS_PER_BOSS, getPlayerBossAttackCount } from "./world-boss";
-import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, type AuthRequest } from "./auth";
+import { COOKIE_NAME, COOKIE_OPTIONS, generateToken, authMiddleware, adminMiddleware, type AuthRequest } from "./auth";
 import { 
   runAutoCombat, 
   calculateCombatRewards, 
@@ -403,6 +403,7 @@ async function collectOfflineTraining(account: any): Promise<any | null> {
     offlineTrainingStat: null,
     offlineTrainingStartedAt: null,
   }).where(eq(accounts.id, account.id));
+  evictAccountCache(account.id);
   
   return { stat, xpGained: totalXp, hoursElapsed: Math.floor(cappedHours * 10) / 10 };
 }
@@ -430,6 +431,7 @@ async function collectVaultInterest(account: any): Promise<any | null> {
     vaultGold: vaultGold + interest,
     lastVaultInterest: now,
   }).where(eq(accounts.id, account.id));
+  evictAccountCache(account.id);
   
   return { interest, hoursElapsed: Math.floor(cappedHours * 10) / 10 };
 }
@@ -438,6 +440,9 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
+
+  // Every /api/admin/* route requires a valid admin session (JWT or cookie).
+  app.use("/api/admin", authMiddleware, adminMiddleware);
 
   // Initialize server achievements (Honour Hall)
   initServerAchievements().catch(err => console.error("[HonourHall] Init error:", err));
@@ -797,6 +802,7 @@ export async function registerRoutes(
         await db.update(accounts).set({ 
           currentSessionId: sessionId 
         }).where(eq(accounts.id, existing.id));
+        evictAccountCache(existing.id);
 
         const token = generateToken({ id: existing.id, username: existing.username, sessionId });
         res.cookie(COOKIE_NAME, token, COOKIE_OPTIONS);
@@ -814,7 +820,8 @@ export async function registerRoutes(
           loginAccount = (await storage.getAccount(existing.id))!;
         }
         
-        return res.json({ ...loginAccount, token });
+        const { password: _loginPw, ...safeLoginAccount } = loginAccount;
+        return res.json({ ...safeLoginAccount, token });
       }
       
       if (activeSessions.size >= MAX_PLAYERS) {
@@ -824,6 +831,17 @@ export async function registerRoutes(
           currentPlayers: activeSessions.size,
           maxPlayers: MAX_PLAYERS,
         });
+      }
+
+      // Admin accounts can only be bootstrapped while none exists; afterwards an admin creates them.
+      if (role === "admin") {
+        const [existingAdmin] = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.role, "admin")).limit(1);
+        if (existingAdmin) {
+          return res.status(403).json({
+            error: "Admin registration is closed",
+            message: "An admin account already exists. Ask that admin to create your account.",
+          });
+        }
       }
 
       // V2: Validate race selection for new player accounts
@@ -922,7 +940,8 @@ export async function registerRoutes(
         broadcastToAdmins("playerUpdate", safeAccount);
       }
       
-      return res.status(201).json({ ...account, token });
+      const { password: _newPw, ...safeNewAccount } = account;
+      return res.status(201).json({ ...safeNewAccount, token });
     } catch (error) {
       console.error("Login error:", error);
       if (error instanceof z.ZodError) {
@@ -962,6 +981,7 @@ export async function registerRoutes(
         respawnLocation: "base",
         weaknessDebuffExpires: weaknessExpires,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -994,6 +1014,7 @@ export async function registerRoutes(
         ghostState: false,
         reviveTokens: account.reviveTokens - 1,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -1035,6 +1056,7 @@ export async function registerRoutes(
         ghostState: false,
         equippedPetId: null,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       res.json({ 
         success: true, 
@@ -1102,6 +1124,7 @@ export async function registerRoutes(
 
       await db.update(petsTable).set({ isFainted: false }).where(eq(petsTable.id, req.params.petId));
       await db.update(accounts).set({ gold: account.gold - reviveCost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: `${pet.name} has been revived!`, goldSpent: reviveCost });
     } catch (error) {
@@ -1129,6 +1152,7 @@ export async function registerRoutes(
 
       await db.update(inventoryItems).set({ durability: item.maxDurability }).where(eq(inventoryItems.id, req.params.itemId));
       await db.update(accounts).set({ gold: account.gold - repairCost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: "Item repaired!", goldSpent: repairCost, newDurability: item.maxDurability });
     } catch (error) {
@@ -1247,13 +1271,13 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/accounts", async (req, res) => {
+  app.post("/api/accounts", authMiddleware, adminMiddleware, async (req: AuthRequest, res) => {
     try {
       const body = insertAccountSchema.parse(req.body);
       
       const existing = await storage.getAccountByUsername(body.username);
       if (existing) {
-        return res.json(existing);
+        return res.status(409).json({ error: "Username already taken" });
       }
       
       const account = await storage.createAccount(body);
@@ -1264,7 +1288,8 @@ export async function registerRoutes(
         await storage.updateAccount(account.id, { geneticTraits: traitIds } as any);
         evictAccountCache(account.id);
       } catch {}
-      res.status(201).json(account);
+      const { password: _pw, ...safeAccount } = account;
+      res.status(201).json(safeAccount);
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: "Invalid account data", details: error.errors });
@@ -1273,12 +1298,13 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts/:id", async (req, res) => {
+  app.get("/api/accounts/:id", authMiddleware, async (req: AuthRequest, res) => {
     const account = await storage.getAccount(req.params.id);
     if (!account) {
       return res.status(404).json({ error: "Account not found" });
     }
-    res.json(account);
+    const { password: _pw, ...safeAccount } = account;
+    res.json(safeAccount);
   });
 
   app.patch("/api/accounts/:id/gold", async (req, res) => {
@@ -1696,6 +1722,7 @@ export async function registerRoutes(
         offlineTrainingStat: stat,
         offlineTrainingStartedAt: new Date(),
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const trainingRoomLevel = (account.baseRoomLevels as any)?.training || 1;
       const xpPerHour = (OFFLINE_TRAINING_XP_PER_HOUR[baseTier] || 5) * trainingRoomLevel;
@@ -1801,6 +1828,7 @@ export async function registerRoutes(
         gold: account.gold - amount,
         vaultGold: currentVault + amount,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedAccount = await storage.getAccount(accountId);
       res.json({ success: true, message: `Deposited ${amount.toLocaleString()} gold into vault.`, account: updatedAccount });
@@ -1827,6 +1855,7 @@ export async function registerRoutes(
         gold: account.gold + amount,
         vaultGold: currentVault - amount,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedAccount = await storage.getAccount(accountId);
       res.json({ success: true, message: `Withdrew ${amount.toLocaleString()} gold from vault.`, account: updatedAccount });
@@ -2002,7 +2031,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts", async (_req, res) => {
+  app.get("/api/accounts", authMiddleware, adminMiddleware, async (_req, res) => {
     const accounts = await storage.getAllAccounts();
     const players = accounts.filter(a => a.role === "player");
     
@@ -2012,7 +2041,7 @@ export async function registerRoutes(
       return { ...p, totalPower };
     }));
     
-    res.json(enrichedPlayers);
+    res.json(enrichedPlayers.map(({ password: _pw, ...safe }) => safe));
   });
 
   app.delete("/api/accounts/:id", async (req, res) => {
@@ -2046,6 +2075,7 @@ export async function registerRoutes(
       const validLocations = ["capital_city", "mountain_caverns", "ancient_ruins", "enchanted_forest", "crystal_lake", "coastal_village", "ruby_mines", "battle_arena"];
       if (!validLocations.includes(location)) return res.status(400).json({ error: "Invalid location" });
       await db.update(accounts).set({ respawnLocation: location }).where(eq(accounts.id, targetAccountId));
+      evictAccountCache(targetAccountId);
       res.json({ success: true, message: `Player teleported to ${location}` });
     } catch (error) {
       res.status(500).json({ error: "Teleport failed" });
@@ -3367,6 +3397,7 @@ export async function registerRoutes(
               lastDeathTime: new Date(),
               deathCount: loser.deathCount + 1,
             }).where(eq(accounts.id, loserId));
+            evictAccountCache(loserId);
             
             const { inventoryItems } = await import("@shared/schema");
             const loserEquipped = loser.equipped as any;
@@ -3388,6 +3419,7 @@ export async function registerRoutes(
               await db.update(accounts).set({
                 gold: winner.gold + goldDropped,
               }).where(eq(accounts.id, winnerId));
+              evictAccountCache(winnerId);
               // Honour Hall: gold milestone from PvP win
               const pvpGoldClaimed = await checkAndClaimOnGold(winner.id, winner.username, winner.race, winner.gold + goldDropped);
               for (const k of pvpGoldClaimed) {
@@ -4488,6 +4520,7 @@ export async function registerRoutes(
           deathCount: account.deathCount + 1,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, account.id));
+        evictAccountCache(account.id);
 
         const { inventoryItems: invTable } = await import("@shared/schema");
         const acctEquipped = account.equipped as any;
@@ -4559,6 +4592,7 @@ export async function registerRoutes(
       const currentCombatLog = (account.combatLog as CombatLogEntry[]) || [];
       const newCombatLog = [...currentCombatLog, combatEntry].slice(-20);
       await db.update(accounts).set({ combatLog: newCombatLog }).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json(result);
     } catch (error) {
@@ -4603,6 +4637,7 @@ export async function registerRoutes(
         soulShards: account.soulShards + (reward.soulShards || 0),
         trainingPoints: account.trainingPoints + (reward.trainingPoints || 0),
       } as any).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json({ streak: newStreak, rewards: reward, alreadyClaimed: false });
     } catch (error) {
@@ -4653,6 +4688,7 @@ export async function registerRoutes(
       const newEnchantments = [...enchantments, { stat, bonus, level: 1 }];
       await db.update(invTable).set({ enchantments: newEnchantments }).where(eq(invTable.id, invItem.id));
       await db.update(accounts).set({ soulShards: account.soulShards - ENCHANT_COST }).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
 
       res.json({ enchantment: { stat, bonus, level: 1 }, totalLevels: totalLevels + 1, cost: ENCHANT_COST, shardsRemaining: account.soulShards - ENCHANT_COST });
     } catch (error) {
@@ -7539,6 +7575,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRaceActive: skillId,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, equippedActive: skillId, skillName: skill.name });
     } catch (error) {
@@ -7578,6 +7615,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRacePassive: skillId,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, equippedPassive: skillId, skillName: skill.name });
     } catch (error) {
@@ -7596,6 +7634,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRaceActive: null,
       }).where(eq(accounts.id, req.params.accountId));
+      evictAccountCache(req.params.accountId);
 
       res.json({ success: true });
     } catch (error) {
@@ -7613,6 +7652,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         equippedRacePassive: null,
       }).where(eq(accounts.id, req.params.accountId));
+      evictAccountCache(req.params.accountId);
 
       res.json({ success: true });
     } catch (error) {
@@ -7650,6 +7690,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         customSkillNames: customNames,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, skillId, newName, message: `Skill renamed to "${newName}"` });
     } catch (error) {
@@ -9091,6 +9132,7 @@ export async function registerRoutes(
       }
       
       await db.update(accounts).set({ storyCheckpoint: checkpoint }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       res.json({ success: true, checkpoint });
     } catch (error) {
@@ -10226,6 +10268,7 @@ export async function registerRoutes(
       let baitBonus = 0;
       if (useBait && ((account as any).bait || 0) > 0) {
         await db.update(accounts).set({ bait: (account as any).bait - 1 }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         baitBonus = 10;
       }
 
@@ -10272,6 +10315,7 @@ export async function registerRoutes(
         dailyFishCaught: dailyFishCaught + 1,
         lastFishingReset: lastFishingReset,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       // Valorpedia: discover the fish that was caught
       const fishVpId = FISH_NAME_TO_VALORPEDIA_ID[fishTemplate.name];
@@ -10360,6 +10404,7 @@ export async function registerRoutes(
       const sellPrice = FISH_SELL_PRICES[fishToSell.rarity] || 50;
       await db.delete(fish).where(eq(fish.id, fishId));
       await db.update(accounts).set({ gold: account.gold + sellPrice }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, goldEarned: sellPrice, fishName: fishToSell.name, rarity: fishToSell.rarity });
     } catch (error) {
@@ -10423,6 +10468,7 @@ export async function registerRoutes(
         dailyPetFeedGain: dailyPetFeedGain + statGain,
         lastPetFeedReset: lastPetFeedReset,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       const updatedPet = await storage.getPet(pet.id);
       res.json({
@@ -10494,6 +10540,7 @@ export async function registerRoutes(
 
       await db.delete(fish).where(eq(fish.id, fishId));
       await db.update(accounts).set({ gold: account.gold - recipe.cost }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedPet = await storage.getPet(pet.id);
       res.json({
@@ -10529,6 +10576,7 @@ export async function registerRoutes(
 
       await db.update(petsTable).set({ isFainted: false }).where(eq(petsTable.id, req.params.petId));
       await db.update(accounts).set({ gold: account.gold - PET_REVIVE_CONSUMABLE_COST }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.json({ success: true, message: `${pet.name} has been revived with a consumable!`, goldSpent: PET_REVIVE_CONSUMABLE_COST });
     } catch (error) {
@@ -10839,6 +10887,7 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Not enough energy to gather", required: ENERGY_COSTS.gathering, current: currentEnergy, maxEnergy: maxEn });
       }
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       const gatherableZonesMap: Record<string, { resources: { type: string; chance: number; minAmount: number; maxAmount: number }[] }> = {
         mountain_caverns: { resources: [{ type: "ore", chance: 0.6, minAmount: 1, maxAmount: 5 }, { type: "gems", chance: 0.2, minAmount: 1, maxAmount: 2 }] },
@@ -11074,6 +11123,7 @@ export async function registerRoutes(
         npcFloor: newFloor,
         npcLevel: newLevel,
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       
       // Check trophies after tower progress
       await checkAndGrantTrophies(req.params.id);
@@ -11223,6 +11273,7 @@ export async function registerRoutes(
         participant.alive = false;
         const goldLost = Math.floor(account.gold * HELL_ZONE_CONFIG.deathTax);
         await db.update(accounts).set({ gold: sql`GREATEST(0, ${accounts.gold} - ${goldLost})` }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         
         await storage.createActivityFeed({
           type: "hell_zone_death",
@@ -11242,6 +11293,7 @@ export async function registerRoutes(
       participant.kills++;
       const goldEarned = enemy.goldDrop;
       await db.update(accounts).set({ gold: sql`${accounts.gold} + ${goldEarned}` }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       
       let mythicDrop = null;
       if (Math.random() < HELL_ZONE_CONFIG.mythicDropChance * (enemy.isBoss ? 10 : 1)) {
@@ -12109,6 +12161,7 @@ export async function registerRoutes(
         energy: 50,
         maxEnergy: 50,
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const { playerTitles } = await import("@shared/schema");
       if (heritageTitle) {
@@ -12542,10 +12595,12 @@ export async function registerRoutes(
           gold: sql`${accounts.gold} + ${enemy.rewards.gold}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
         if (enemy.rewards.rubies > 0) {
           await db.update(accounts).set({
             rubies: sql`${accounts.rubies} + ${enemy.rewards.rubies}`,
           }).where(eq(accounts.id, accountId));
+          evictAccountCache(accountId);
         }
 
         // Valorpedia: discover zone and monster on victory (normalize dashes → underscores)
@@ -12687,6 +12742,7 @@ export async function registerRoutes(
         return res.status(400).json({ error: "Not enough energy to gather", required: ENERGY_COSTS.gathering, current: currentEnergy, maxEnergy: maxEn });
       }
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const zoneResources = ZONE_RESOURCES[zoneId];
       if (!zoneResources) {
@@ -14891,6 +14947,7 @@ export async function registerRoutes(
           maxEnergy,
           lastEnergyUpdate,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
 
       res.json({
@@ -14933,6 +14990,7 @@ export async function registerRoutes(
       const rep: Record<string, number> = ((account as any).reputationData as Record<string, number>) || {};
       rep[faction] = Math.min(100, (rep[faction] || 0) + (amount || 5));
       await db.update(accounts).set({ reputationData: rep } as any).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
       res.json({ success: true, reputation: rep });
     } catch (error) {
       res.status(500).json({ error: "Failed to gain reputation" });
@@ -14961,6 +15019,7 @@ export async function registerRoutes(
         maxEnergy,
         lastEnergyUpdate: new Date(),
       }).where(eq(accounts.id, req.params.id));
+      evictAccountCache(req.params.id);
 
       res.json({
         success: true,
@@ -15250,6 +15309,7 @@ export async function registerRoutes(
           petExp: sql`${accounts.petExp} + ${rewards.petExp}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
 
         // Valorpedia: discover the zone and defeated monster (normalize dashes → underscores)
         recordValorpediaDiscovery(accountId, "zones", req.params.zoneId.replace(/-/g, "_"));
@@ -15266,6 +15326,7 @@ export async function registerRoutes(
           weaknessDebuffExpires: penalty.weaknessDebuffExpires,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
 
       await db.update(monsterSpawnLog).set({
@@ -15310,6 +15371,7 @@ export async function registerRoutes(
           if (bonusGold > 0) {
             rewards.gold += bonusGold;
             await db.update(accounts).set({ gold: sql`${accounts.gold} + ${bonusGold}` }).where(eq(accounts.id, accountId));
+            evictAccountCache(accountId);
           }
         }
       }
@@ -15555,6 +15617,7 @@ export async function registerRoutes(
           rubies: sql`${accounts.rubies} + ${rewards.rubies}`,
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
 
         const newDefeatCount = defeatCount + 1;
         await db.insert(zoneNpcProgress).values({
@@ -15577,6 +15640,7 @@ export async function registerRoutes(
         await db.update(accounts).set({
           lastCombatTime: new Date(),
         }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
 
       res.json({
@@ -15786,6 +15850,7 @@ export async function registerRoutes(
       }
 
       await db.update(accounts).set({ energy: currentEnergy - ENERGY_COSTS.gathering, lastEnergyUpdate: lastEnUp }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const playerLuck = (account.stats as any)?.Luck || 10;
 
@@ -16175,6 +16240,7 @@ export async function registerRoutes(
         soulShards: sql`${accounts.soulShards} + ${scaledShards}`,
         lastCombatTime: new Date(),
       }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       let rareItemDropped: string | null = null;
       if (isBossFloor && rewards.rareItemId && Math.random() < rewards.rareItemChance) {
@@ -16515,12 +16581,14 @@ export async function registerRoutes(
         await db.update(accounts).set({
           gold: sql`${accounts.gold} + ${goldReward}`,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
       if (milestone.rewards.rubies) {
         rubiesReward = milestone.rewards.rubies;
         await db.update(accounts).set({
           rubies: sql`${accounts.rubies} + ${rubiesReward}`,
         }).where(eq(accounts.id, req.params.id));
+        evictAccountCache(req.params.id);
       }
       if (milestone.rewards.title) {
         await db.insert(playerTitles).values({
@@ -16659,6 +16727,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         gold: sql`${accounts.gold} + ${rewardGold}`,
       }).where(eq(accounts.id, pet.accountId));
+      evictAccountCache(pet.accountId);
 
       const { pets } = await import("@shared/schema");
       await db.update(pets).set({
@@ -16715,6 +16784,7 @@ export async function registerRoutes(
           soulShards: sql`${accounts.soulShards} + ${PER_ATTACK_SOUL_SHARDS}`,
         })
         .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       const updatedBoss = await db.select().from(worldBosses).where(eq(worldBosses.id, boss.id)).limit(1);
       const bossDefeated = updatedBoss[0]?.status === "defeated";
@@ -16840,6 +16910,7 @@ export async function registerRoutes(
       await db.update(accounts)
         .set({ [fieldToUpdate]: sql`${accounts[fieldToUpdate as keyof typeof accounts]} + 1` })
         .where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
 
       res.status(201).json(newShard);
     } catch (error) {
@@ -17022,6 +17093,7 @@ export async function registerRoutes(
           }
         }
         await db.update(accounts).set({ currentSessionId: null }).where(eq(accounts.id, req.user.id));
+        evictAccountCache(req.user.id);
         activeSessions.delete(req.user.id);
       }
       res.clearCookie(COOKIE_NAME);
@@ -17838,6 +17910,7 @@ export async function registerRoutes(
               gold: sql`${accounts.gold} + ${quest.rewardGold * rewardMultiplier}`
             })
             .where(eq(accounts.id, contributor.accountId));
+          evictAccountCache(contributor.accountId);
           
           // Update Unity Quest contribution tracking in account
           const [acc] = await db.select().from(accounts).where(eq(accounts.id, contributor.accountId)).limit(1);
@@ -17847,6 +17920,7 @@ export async function registerRoutes(
           await db.update(accounts)
             .set({ unityQuestContributions: contributions })
             .where(eq(accounts.id, contributor.accountId));
+          evictAccountCache(contributor.accountId);
         }
 
         // Add Guild EXP
@@ -18396,6 +18470,7 @@ export async function registerRoutes(
         : item;
 
       await db.update(accounts).set({ rubies: rubies - item.rubyPrice } as any).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       await storage.addToInventory({ accountId, name: inventoryItem.name, type: inventoryItem.type, tier: inventoryItem.tier, stats: inventoryItem.stats, special: inventoryItem.special || "", id: `${inventoryItem.id}-${Date.now()}` } as any);
 
       // Honour Hall: item tier purchase
@@ -18472,6 +18547,7 @@ export async function registerRoutes(
       if (target.id === accountId) return res.status(400).json({ error: "Cannot place bounty on yourself" });
 
       await db.update(accounts).set({ gold: (placer.gold || 0) - goldReward }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
       const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000);
       const [bounty] = await db.insert(bounties).values({ placedBy: accountId, targetId: target.id, goldReward, reason: reason || null, expiresAt, status: "active" }).returning();
       res.json({ success: true, bounty });
@@ -18498,6 +18574,7 @@ export async function registerRoutes(
       if (!claimer) return res.status(404).json({ error: "Claimer not found" });
       await db.update(bounties).set({ status: "claimed", claimedBy: claimerId, claimedAt: new Date() }).where(eq(bounties.id, req.params.id));
       await db.update(accounts).set({ gold: (claimer.gold || 0) + bounty.goldReward }).where(eq(accounts.id, claimerId));
+      evictAccountCache(claimerId);
       res.json({ success: true, goldReward: bounty.goldReward, message: "Bounty claimed!" });
     } catch (error) {
       res.status(500).json({ error: "Failed to claim bounty" });
@@ -18517,6 +18594,7 @@ export async function registerRoutes(
       if (placer) {
         const refund = Math.floor(bounty.goldReward * 0.5);
         await db.update(accounts).set({ gold: (placer.gold || 0) + refund }).where(eq(accounts.id, accountId));
+        evictAccountCache(accountId);
       }
       await db.update(bounties).set({ status: "cancelled" }).where(eq(bounties.id, req.params.id));
       res.json({ success: true, message: "Bounty cancelled. 50% gold refunded." });

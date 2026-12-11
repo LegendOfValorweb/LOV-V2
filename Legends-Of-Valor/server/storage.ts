@@ -192,6 +192,7 @@ function evictAcct(id: string): void {
 }
 // Exported so routes.ts can evict after direct db.update calls (bypassing storage methods)
 export function evictAccountCache(id: string): void { evictAcct(id); }
+export function evictAllAccountCache(): void { _accId.clear(); _accUsr.clear(); }
 // ─────────────────────────────────────────────────────────────────────────────
 
 export class DatabaseStorage implements IStorage {
@@ -393,7 +394,21 @@ export class DatabaseStorage implements IStorage {
 
   async deleteAccount(id: string): Promise<void> {
     evictAcct(id);
-    await db.delete(accounts).where(eq(accounts.id, id));
+    await db.transaction(async (tx) => {
+      // FKs to accounts are not ON DELETE CASCADE, so clear every referencing row first,
+      // otherwise deleting any player with inventory/pets/history fails.
+      const refs = await tx.execute(sql`
+        select conrelid::regclass::text as tbl, a.attname as col
+        from pg_constraint c
+        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+        where c.contype = 'f' and c.confrelid = 'accounts'::regclass
+      `);
+      const rows = ((refs as any).rows ?? []) as { tbl: string; col: string }[];
+      for (const r of rows) {
+        await tx.execute(sql`delete from ${sql.identifier(r.tbl)} where ${sql.identifier(r.col)} = ${id}`);
+      }
+      await tx.delete(accounts).where(eq(accounts.id, id));
+    });
   }
 
   async createEvent(event: InsertEvent): Promise<Event> {

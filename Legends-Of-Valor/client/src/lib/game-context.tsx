@@ -150,6 +150,20 @@ export function GameProvider({ children }: { children: ReactNode }) {
         localStorage.setItem(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
         sessionStorage.setItem('lov_just_logged_in', 'true');
         syncToGlobal(acc);
+        // Load inventory immediately so gear is usable without a page reload
+        try {
+          const invRes = await fetch(`${API_BASE_URL}/api/accounts/${acc.id}/inventory`, {
+            credentials: "include",
+            headers: { ...getAuthHeaders() },
+          });
+          if (invRes.ok) {
+            const inv = await invRes.json();
+            setInventory(inv);
+            localStorage.setItem(INVENTORY_STORAGE_PREFIX + acc.username, JSON.stringify(inv));
+          }
+        } catch (e) {
+          console.error("Failed to load inventory after login:", e);
+        }
         return { account: acc };
       }
 
