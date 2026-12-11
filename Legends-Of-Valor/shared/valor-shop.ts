@@ -10,11 +10,18 @@
 //   Tier IV  4,999 $Valor ($49.99)
 //   Tier V   9,999 $Valor ($99.99)
 //
-// Gold is deliberately kept modest: packs hand over gear, eggs, tickets and
-// materials, while gold stays a currency you earn in the world.
+// Value follows the reference power curve (see packTrainingPoints in ./balance):
+// every pack carries the progression its price is worth as Training Points, the
+// game's only power currency, so the price of a pack is exactly how far it can
+// push a player. Category rewards (gear, eggs, skins, materials) ride on top as
+// flavour, and gold stays deliberately modest because it is earned in the world.
+//
+//   $4.99 → ~floor 3     $19.99 → ~floor 10    $30 → ~floor 15
+//   $49.99 → ~floor 25   $99.99 → ~floor 50 (full tower)
 // ─────────────────────────────────────────────────────────────────────────────
 
 import type { ItemTier } from "./schema";
+import { packTrainingPoints } from "./balance";
 
 export type ValorPackCategory =
   | "starter"
@@ -173,7 +180,7 @@ export function valorUsdLabel(priceValor: number): string {
   return `$${usd % 1 === 0 ? usd.toFixed(0) : usd.toFixed(2)}`;
 }
 
-export const VALOR_PACKS: ValorPack[] = [
+const PACK_CATALOG: ValorPack[] = [
   // ─── Tier I — 499 $Valor ($4.99) ───────────────────────────────────────────
   {
     id: "starter_adventurer",
@@ -184,7 +191,6 @@ export const VALOR_PACKS: ValorPack[] = [
     featured: true,
     items: [
       { kind: "gold", amount: 2_500 },
-      { kind: "trainingPoints", amount: 250 },
       { kind: "soulGins", amount: 50 },
       { kind: "beakCoins", amount: 25 },
       { kind: "bait", amount: 10 },
@@ -197,7 +203,6 @@ export const VALOR_PACKS: ValorPack[] = [
     description: "Training points, runes and materials for heroes who prepare before they fight.",
     priceValor: 499,
     items: [
-      { kind: "trainingPoints", amount: 750 },
       { kind: "runes", amount: 5 },
       { kind: "craftingMats", amount: 15 },
     ],
@@ -253,11 +258,10 @@ export const VALOR_PACKS: ValorPack[] = [
     id: "wealth_fortune",
     name: "Fortune Bundle",
     category: "wealth",
-    description: "A practical purse of gold and training points without breaking the economy.",
+    description: "A gold purse backed by the full training power of its price tier.",
     priceValor: 1_999,
     items: [
       { kind: "gold", amount: 8_000 },
-      { kind: "trainingPoints", amount: 4_000 },
       { kind: "soulGins", amount: 250 },
       { kind: "beakCoins", amount: 150 },
     ],
@@ -318,7 +322,6 @@ export const VALOR_PACKS: ValorPack[] = [
     priceValor: 1_999,
     items: [
       { kind: "soulShards", amount: 500 },
-      { kind: "trainingPoints", amount: 2_000 },
       { kind: "reviveTokens", amount: 2 },
     ],
   },
@@ -394,7 +397,6 @@ export const VALOR_PACKS: ValorPack[] = [
     priceValor: 3_000,
     items: [
       { kind: "soulShards", amount: 1_000 },
-      { kind: "trainingPoints", amount: 4_000 },
       { kind: "reviveTokens", amount: 3 },
       { kind: "gold", amount: 2_000 },
     ],
@@ -410,7 +412,6 @@ export const VALOR_PACKS: ValorPack[] = [
     featured: true,
     items: [
       { kind: "gold", amount: 15_000 },
-      { kind: "trainingPoints", amount: 25_000 },
       { kind: "soulGins", amount: 1_500 },
       { kind: "beakCoins", amount: 750 },
       { kind: "bait", amount: 250 },
@@ -438,11 +439,10 @@ export const VALOR_PACKS: ValorPack[] = [
     id: "wealth_treasury",
     name: "Royal Treasury",
     category: "wealth",
-    description: "A larger gold reserve with training points and rubies — still a purse, not a cheat.",
+    description: "A royal gold reserve and rubies on top of the training power of its price tier.",
     priceValor: 4_999,
     items: [
       { kind: "gold", amount: 25_000 },
-      { kind: "trainingPoints", amount: 20_000 },
       { kind: "soulGins", amount: 1_000 },
       { kind: "beakCoins", amount: 500 },
       { kind: "rubies", amount: 3_000 },
@@ -456,7 +456,6 @@ export const VALOR_PACKS: ValorPack[] = [
     priceValor: 4_999,
     items: [
       { kind: "soulShards", amount: 1_500 },
-      { kind: "trainingPoints", amount: 12_000 },
       { kind: "reviveTokens", amount: 5 },
       { kind: "gold", amount: 6_000 },
     ],
@@ -508,7 +507,6 @@ export const VALOR_PACKS: ValorPack[] = [
     featured: true,
     items: [
       { kind: "gold", amount: 40_000 },
-      { kind: "trainingPoints", amount: 100_000 },
       { kind: "soulGins", amount: 5_000 },
       { kind: "beakCoins", amount: 2_500 },
       { kind: "gear", tier: "divine", amount: 1 },
@@ -580,12 +578,22 @@ export const VALOR_PACKS: ValorPack[] = [
     priceValor: 9_999,
     items: [
       { kind: "soulShards", amount: 5_000 },
-      { kind: "trainingPoints", amount: 40_000 },
       { kind: "reviveTokens", amount: 10 },
       { kind: "gold", amount: 15_000 },
     ],
   },
 ];
+
+// Every pack grants the progression its price is worth as Training Points — the
+// game's only power currency — so spending money advances a player exactly as
+// far as the price implies. Category rewards stay as flavour on top of that core.
+export const VALOR_PACKS: ValorPack[] = PACK_CATALOG.map((pack) => {
+  const core: ValorPackItem = { kind: "trainingPoints", amount: packTrainingPoints(pack.priceValor) };
+  return {
+    ...pack,
+    items: [core, ...pack.items.filter((item) => item.kind !== "trainingPoints")],
+  };
+});
 
 export function getValorPack(id: string): ValorPack | undefined {
   return VALOR_PACKS.find((pack) => pack.id === id);

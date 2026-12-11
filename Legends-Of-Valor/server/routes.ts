@@ -1334,7 +1334,9 @@ export async function registerRoutes(
     try {
       const schema = z.object({
         stat: z.enum(["Str", "Def", "Spd", "Int", "Luck"]),
-        amount: z.number().int().positive().max(10000),
+        // Packs grant training points on the reference curve (millions at the
+        // top tiers), so a single training request must be able to spend them.
+        amount: z.number().int().positive().max(50_000_000),
       });
       const { stat, amount } = schema.parse(req.body);
       

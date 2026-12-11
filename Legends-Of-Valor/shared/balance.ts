@@ -168,3 +168,29 @@ export function expectedRankIndex(level: number): number {
   }
   return idx;
 }
+
+// ─── Premium shop value curve ─────────────────────────────────────────────────
+// A pack's $Valor price buys a slice of the reference power curve, so money
+// advances a player as far as the price implies instead of a rounding error.
+// 100 $Valor ($1) is worth half a tower floor (50 global levels) of power, so
+// the top pack (9,999 $Valor / $99.99) covers the whole climb to the top floor.
+// The curve stops at the raw reference: rank bonuses still have to be earned
+// with wins, so a purchase opens the tower but never skips the ladder.
+export const PACK_TOP_VALOR = 9_999;
+
+/** Global level whose reference power a pack of `priceValor` tokens is worth. */
+export function packTargetLevel(priceValor: number): number {
+  const topLevel = MAX_TOWER_FLOOR * LEVELS_PER_FLOOR;
+  const share = Math.max(0, Math.min(1, priceValor / PACK_TOP_VALOR));
+  return Math.max(1, Math.min(topLevel, Math.round(topLevel * share)));
+}
+
+/** Total power (sum of stats) a pack of `priceValor` tokens is worth. */
+export function packPower(priceValor: number): number {
+  return expectedPlayerPower(packTargetLevel(priceValor));
+}
+
+/** Training points that buy a pack's power (flat 10 TP per stat point). */
+export function packTrainingPoints(priceValor: number): number {
+  return packPower(priceValor) * 10;
+}
