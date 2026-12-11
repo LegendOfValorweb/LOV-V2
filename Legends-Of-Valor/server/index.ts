@@ -150,7 +150,9 @@ httpServer.listen(
     // Single-service deployments serve the built SPA from dist/public.
     // When only the backend was built, this is a no-op and the server
     // runs as a pure API server.
-    serveStatic(app);
+    if (serveStatic(app)) {
+      log("serving built SPA from dist/public");
+    }
   } else {
     const { setupVite } = await import("./vite");
     await setupVite(httpServer, app);

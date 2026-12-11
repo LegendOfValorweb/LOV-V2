@@ -10,6 +10,10 @@ import path from "path";
 export function serveStatic(app: Express): boolean {
   const distPath = path.resolve(__dirname, "public");
   if (!fs.existsSync(distPath)) {
+    console.warn(
+      `[static] frontend build not found at ${distPath} — the server is running as an API-only service. ` +
+        `Run "npm run build" (backend + SPA) to serve the game from "/".`,
+    );
     return false;
   }
 

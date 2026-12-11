@@ -48,6 +48,13 @@ pure API server.
    - **Build**: `npm install --include=dev && npm run build`
    - **Start**: `npm run start`
    - **Health check**: `/api/health`
+
+   > **Deploying from the repository root instead?** The root `nixpacks.toml` /
+   > `package.json` scripts are kept in sync and also build the SPA
+   > (`npm run build` → backend **and** `dist/public`). A backend-only build
+   > (`npm run build:backend`) leaves the service answering `/api/health` with
+   > `{"status":"ok"}` while `/` returns 404 — the startup log then prints
+   > `[static] frontend build not found`.
 7. Apply the schema to the new database **once** (Railway dashboard → service → **⋯ →
    Run command**, or locally with the Railway CLI):
 

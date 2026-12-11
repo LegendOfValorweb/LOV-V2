@@ -2,7 +2,7 @@
 nixPkgs = ["nodejs_20"]
 
 [phases.build]
-cmds = ["npm run build:backend"]
+cmds = ["npm run build"]
 
 [start]
 cmd = "npm run start:backend"
