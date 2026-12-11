@@ -11,7 +11,7 @@
     "build": "tsx script/build.ts && vite build && node script/verify-build.mjs",
     "build:frontend": "vite build",
     "build:backend": "tsx script/build.ts",
-    "start": "node script/verify-build.mjs && NODE_ENV=production node dist/index.cjs",
+    "start": "node script/verify-build.mjs && node script/ensure-db.mjs && NODE_ENV=production node dist/index.cjs",
     "start:backend": "NODE_ENV=production node dist/index.cjs",
     "check": "tsc",
     "db:push": "drizzle-kit push"
