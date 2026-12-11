@@ -32,6 +32,12 @@ const useSsl =
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: useSsl ? { rejectUnauthorized: false } : false,
+  // Pin the schema every connection reads from. Postgres resolves unqualified
+  // names through search_path ("$user", public) first, so a database whose role
+  // is `lov` (or that still carries a leftover `LOV` schema from an earlier
+  // `drizzle-kit push`) would silently shadow the real tables with an empty or
+  // partial copy. script/ensure-db.mjs creates the tables in `public`.
+  options: "-c search_path=public",
   max: 20,                    // cap concurrent connections
   idleTimeoutMillis: 30_000,  // close idle connections after 30 s
   connectionTimeoutMillis: 5_000, // fail-fast if pool exhausted
