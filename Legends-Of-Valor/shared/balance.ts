@@ -5,10 +5,25 @@
 //
 // "level" everywhere in this file means the player's GLOBAL level, i.e.
 // (npcFloor - 1) * 100 + npcLevel. Use playerLevel() to derive it.
+//
+// How the pieces fit together
+// ───────────────────────────
+// • A tower victory at global level L grants 10·L training points.
+// • Training a stat costs a flat 10 TP per point (train-stat / item boosts).
+// • A player who wins every level and spends every point on stats therefore
+//   holds ~0.5·L² total power — that is expectedPlayerPower(L).
+// • NPCs are defined as a fixed FRACTION of that reference, so difficulty stays
+//   roughly constant at every level instead of exploding exponentially.
+//   Keep training and you keep pace; stop and the tower outgrows you.
 // ──────────────────────────────────────────────────────────────────────────────
+
+import { RANK_STAT_BONUS_PCT } from "./power-calc";
 
 export const LEVELS_PER_FLOOR = 100;
 export const MAX_TOWER_FLOOR = 50;
+
+// Rank stat bonuses in rank-index order (Novice → Mythical Legend).
+const RANK_BONUS_BY_INDEX = Object.values(RANK_STAT_BONUS_PCT);
 
 // ─── Level / XP ───────────────────────────────────────────────────────────────
 export function playerLevel(account: { npcFloor?: number | null; npcLevel?: number | null }): number {
@@ -30,26 +45,65 @@ export function totalXpToLevel(level: number): number {
 }
 
 // ─── Player reference curve ───────────────────────────────────────────────────
-// Used for matchmaking display, difficulty gates and reward calibration.
-export function playerPower(level: number): number {
+// Total stats a player holds if they win every tower level up to `level` and
+// spend every training point on stats (10 TP per point).
+export function expectedPlayerPower(level: number): number {
   const l = Math.max(1, level);
-  return Math.round(60 + 14 * l * l);
+  return Math.round(50 + 0.5 * l * l);
 }
 
-export function playerHP(level: number): number {
-  const l = Math.max(1, level);
-  return Math.round(150 + 35 * l + 4 * l * l);
+/** Reference HP for a balanced build (Def = power / 5 → 5·Def = power). */
+export function expectedPlayerHP(level: number): number {
+  return Math.round(100 + expectedPlayerPower(level));
 }
 
 // ─── Tower scaling ────────────────────────────────────────────────────────────
-export function towerEnemyPower(level: number): number {
-  const l = Math.max(1, level);
-  return Math.round(50 + 12 * l * l);
+// NPC total power as a fraction of the reference player at the same global level.
+// The reference includes the rank stat bonus the player is expected to hold at
+// that floor, so ranking up keeps pace with the tower instead of trivialising it.
+// Tuned by simulation: a fully-trained player wins ~70-80% of mob fights and
+// ~60-75% of guardians; gear, pets and spells push those higher.
+export const NPC_MOB_POWER_RATIO = 0.82;
+export const NPC_BOSS_POWER_RATIO = 0.86;
+
+/** Stat multiplier from the rank a player is expected to hold at `level`. */
+export function expectedRankMultiplier(level: number): number {
+  const pct = RANK_BONUS_BY_INDEX[expectedRankIndex(level)] ?? 0;
+  return 1 + pct / 100;
 }
 
-export function towerEnemyHP(level: number): number {
-  const l = Math.max(1, level);
-  return Math.round(120 + 30 * l + 3.5 * l * l);
+export function npcPower(level: number, isBoss = false): number {
+  const ratio = isBoss ? NPC_BOSS_POWER_RATIO : NPC_MOB_POWER_RATIO;
+  return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
+}
+
+export interface NpcStatProfile {
+  Str: number;
+  Def: number;
+  Spd: number;
+  Int: number;
+  Luck: number;
+  Pot: number;
+  maxHP: number;
+  power: number;
+}
+
+// NPC stat spread tuned for the subtractive combat engine:
+// enough Str to threaten a balanced build, low Def so the player always lands
+// damage, and a dedicated HP pool that scales with the same reference curve.
+// Fractions sum to 1.0, so `power` is also the sum of the NPC's stats.
+export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
+  const power = npcPower(level, isBoss);
+  return {
+    Str: Math.round(power * 0.32),
+    Def: Math.round(power * 0.05),
+    Spd: Math.round(power * 0.23),
+    Int: Math.round(power * 0.2),
+    Luck: Math.round(power * 0.2),
+    Pot: 0,
+    maxHP: Math.round(power * 1.2),
+    power,
+  };
 }
 
 // ─── Battle rewards ───────────────────────────────────────────────────────────
@@ -93,8 +147,12 @@ export function vaultDailyRate(roomLevel: number): number {
 // ─── Rank progression ─────────────────────────────────────────────────────────
 // Indexed by rank position (0 = Novice … 14 = Mythical Legend).
 // One promotion per win check: a player must be promoted step by step.
+//
+// Wins are aligned with tower floors (~100 wins per floor) so the ladder is
+// actually completable: the tower grants up to 5,000 wins, and the last rank
+// needs 3,400. The floor gate is the primary pacing control.
 export const RANK_WINS_REQUIRED: number[] = [
-  0, 5, 15, 30, 60, 120, 240, 480, 950, 1900, 3800, 7500, 15000, 30000, 60000,
+  0, 10, 100, 200, 400, 600, 800, 1100, 1400, 1700, 2100, 2500, 2800, 3100, 3400,
 ];
 
 export const RANK_FLOOR_REQUIRED: number[] = [
@@ -103,20 +161,10 @@ export const RANK_FLOOR_REQUIRED: number[] = [
 
 /** Rank a player is expected to be at for a given global level (UI/analytics). */
 export function expectedRankIndex(level: number): number {
-  const l = Math.max(1, level);
-  if (l <= 1) return 0;
-  if (l <= 2) return 1;
-  if (l <= 3) return 2;
-  if (l <= 5) return 3;
-  if (l <= 7) return 4;
-  if (l <= 9) return 5;
-  if (l <= 12) return 6;
-  if (l <= 15) return 7;
-  if (l <= 18) return 8;
-  if (l <= 22) return 9;
-  if (l <= 26) return 10;
-  if (l <= 29) return 11;
-  if (l <= 32) return 12;
-  if (l <= 35) return 13;
-  return 14;
+  const floor = Math.floor((Math.max(1, level) - 1) / LEVELS_PER_FLOOR) + 1;
+  let idx = 0;
+  for (let i = 0; i < RANK_FLOOR_REQUIRED.length; i++) {
+    if (RANK_FLOOR_REQUIRED[i] <= floor) idx = i;
+  }
+  return idx;
 }

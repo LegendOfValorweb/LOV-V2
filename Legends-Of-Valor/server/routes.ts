@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
-import { battleGold, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
 import { db } from "./db";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
@@ -119,12 +119,10 @@ const MAX_PLAYERS_PER_RACE = 20; // Max 20 players per race
 const SESSION_TIMEOUT = 30 * 60 * 1000; // 30 minutes of inactivity
 const SLEEP_TIMEOUT = 60 * 60 * 1000; // 60 minutes of inactivity to sleep the app
 
-// Floor requirements calibrated to the 1.5× tower formula:
-// Floors 1-12 = early-game (Novice→Grandmaster, achievable in first few hundred wins)
-// Floors 13-22 = mid-game (Champion→Ascendant, serious grinding required)
-// Floors 23-35 = late-game (Legend→Mythical Legend, dedicated long-term play)
-// Floors 36-50 = post-prestige endgame (aspirational; prestige multipliers required)
-// Thresholds come from shared/balance.ts so the curve lives in one place.
+// Rank requirements are aligned with tower progress in shared/balance.ts:
+// roughly one rank per few floors, so a player who keeps climbing the tower
+// also keeps promoting. Thresholds live in one place — that file.
+// Floors 1-12 = early game, 13-24 = mid game, 25-35 = late game, 36-50 = endgame.
 const RANK_REQUIREMENTS = playerRanks.map((rank, index) => ({
   rank,
   index,
@@ -4182,28 +4180,18 @@ export async function registerRoutes(
   });
 
   // NPC Battle System
-  // Power scaling per floor — 1.5× per floor (each floor is 50% harder than the last).
-  // Calibrated so floors 1-35 are progressively reachable through natural stat training,
-  // and floors 36-50 are post-prestige aspirational content.
-  // Floor 1:  100-150      Floor 5:  759-1139      Floor 10: 5,766-8,650
-  // Floor 15: 43,810-66K   Floor 20: 333K-499K     Floor 25: 2.5M-3.8M
-  // Floor 30: 19.2M-28.8M  Floor 35: 146M-219M     Floor 40: 1.1B-1.6B
-  // Floor 45: 8.3B-12.5B   Floor 50: 63B-95B       (post-prestige endgame)
-  // NPC combat stats = npcPower / 5 (Str), ×0.8 (Def), ×0.7 (Spd), ×0.6 (Int), ×0.3 (Luck)
-  
-  const getNpcPowerRange = (floor: number): { min: number; max: number } => {
-    const base = 100;
-    const mult = 1.5;
-    const maxPow = base * Math.pow(mult, floor);       // 100 × 1.5^floor
-    const minPow = floor === 1 ? base : base * Math.pow(mult, floor - 1);
-    return { min: Math.floor(minPow), max: Math.floor(maxPow) };
-  };
-  
-  const getNpcPower = (floor: number, level: number): number => {
-    const { min, max } = getNpcPowerRange(floor);
-    const progress = (level - 1) / 99; // 0 to 1 over 100 levels
-    return Math.floor(min + (max - min) * progress);
-  };
+  // Difficulty comes from shared/balance.ts: an NPC is a fixed fraction of the
+  // reference player curve at its global level, so the tower stays beatable on
+  // every floor for a player who keeps training — and outgrows anyone who stops.
+  const globalLevelOf = (floor: number, level: number): number => (floor - 1) * 100 + level;
+
+  const getNpcPowerRange = (floor: number): { min: number; max: number } => ({
+    min: npcPower(globalLevelOf(floor, 1), false),
+    max: npcPower(globalLevelOf(floor, 100), true),
+  });
+
+  const getNpcPower = (floor: number, level: number): number =>
+    npcPower(globalLevelOf(floor, level), level === 100);
   
   const bossAbilities = [
     { name: "Earthquake", description: "Deals massive earth damage" },
@@ -4277,15 +4265,7 @@ export async function registerRoutes(
         isBoss,
         bossAbility: isBoss ? getRandomBossAbility(floor) : null,
         immuneElements,
-        stats: isBoss ? {
-          Str: power,
-          Spd: power,
-          Luck: Math.floor(power * 0.5),
-        } : {
-          Str: Math.floor(power * (0.7 + Math.random() * 0.3)),
-          Spd: Math.floor(power * (0.7 + Math.random() * 0.3)),
-          Luck: Math.floor(power * 0.3),
-        },
+        stats: npcStatProfile(globalLevel, isBoss),
       };
       
       res.json(npc);
@@ -4357,7 +4337,7 @@ export async function registerRoutes(
       const globalLevel = (floor - 1) * 100 + level;
       const npcName = level === 100 ? `Floor ${floor} Guardian` : `NPC ${globalLevel}`;
       const isBoss = level === 100;
-      const npcPower = getNpcPower(floor, level);
+      const npcProfile = npcStatProfile(globalLevel, isBoss);
       const npcImmunities = getNpcImmuneElements(globalLevel);
       
       // Check rank requirement for levels over 100
@@ -4467,15 +4447,15 @@ export async function registerRoutes(
         raceBonusDamagePct: towerExtras.raceBonusDamagePct,
       };
       
-      // Build NPC combatant with scaled stats
-      const npcBaseStats = Math.floor(npcPower / 5);
+      // Build NPC combatant from the canonical balance profile
       const npcCombatStats: CombatStats = {
-        Str: npcBaseStats + (isBoss ? 10 : 0),
-        Def: Math.floor(npcBaseStats * 0.8) + (isBoss ? 15 : 0),
-        Spd: Math.floor(npcBaseStats * 0.7),
-        Int: Math.floor(npcBaseStats * 0.6),
-        Luck: Math.floor(npcBaseStats * 0.3),
-        Pot: isBoss ? Math.floor(npcBaseStats * 0.5) : 0,
+        Str: npcProfile.Str,
+        Def: npcProfile.Def,
+        Spd: npcProfile.Spd,
+        Int: npcProfile.Int,
+        Luck: npcProfile.Luck,
+        Pot: npcProfile.Pot,
+        maxHP: npcProfile.maxHP,
       };
       
       const npcCombatant: Combatant = {
@@ -4483,13 +4463,17 @@ export async function registerRoutes(
         name: npcName,
         stats: npcCombatStats,
         immunities: npcImmunities,
+        // Match the rank expected at this floor so crit rates stay symmetric.
+        rank: playerRanks[expectedRankIndex(globalLevel)],
         level: globalLevel,
         isPlayer: false,
       };
       
       // Run V2 combat engine
       const combatResult = await runAutoCombat(playerCombatant, npcCombatant, 20, towerExtras.weaponSpecial, null);
-      const won = combatResult.winner === account.id;
+      // If neither combatant falls within the round limit, the guardian holds the floor.
+      const stalemate = combatResult.finalHP[account.id] > 0 && combatResult.finalHP[npcCombatant.id] > 0;
+      const won = !stalemate && combatResult.winner === account.id;
       let deathPenaltyInfo: { goldLost: number; durabilityDamage: number } | null = null;
       
       console.log(`V2 Battle - ${account.username} vs ${npcName}: ${won ? "WON" : "LOST"} in ${combatResult.rounds.length} rounds`);
@@ -4566,6 +4550,9 @@ export async function registerRoutes(
         
         // Update NPC progress separately (sequential - only advance by 1)
         await storage.updateNpcProgress(account.id, newFloor, newLevel);
+
+        // Tower wins feed rank promotion too, so climbing the tower also ranks up
+        await checkAndAutoRankUp(account.id, (account.wins || 0) + 1, newFloor);
       } else {
         const penalty = calculateDeathPenalty(account.gold);
         deathPenaltyInfo = { goldLost: penalty.goldLost, durabilityDamage: penalty.durabilityDamage };
@@ -4772,7 +4759,7 @@ export async function registerRoutes(
       
       // Calculate real player power including gear and boosts via unified stat helper
       const currentNpcTotalStats = await getPlayerTotalStats(account.id);
-      let playerPower = currentNpcTotalStats.Str + currentNpcTotalStats.Spd + currentNpcTotalStats.Int + currentNpcTotalStats.Luck + currentNpcTotalStats.Pot;
+      let playerPower = currentNpcTotalStats.Str + currentNpcTotalStats.Def + currentNpcTotalStats.Spd + currentNpcTotalStats.Int + currentNpcTotalStats.Luck + currentNpcTotalStats.Pot;
 
       // Get equipped pet info
       let equippedPet = null;
@@ -4797,9 +4784,9 @@ export async function registerRoutes(
         }
       }
       
-      // Calculate potential rewards for this level
+      // Calculate potential rewards for this level (gold matches the battle payout)
       const potentialRewards = {
-        gold: globalLevel * 50,
+        gold: Math.round(scaleGoldReward(battleGold(globalLevel), account.rank)),
         trainingPoints: globalLevel * 10,
         soulShards: globalLevel * 2,
         petExp: globalLevel * 100,
@@ -11234,10 +11221,10 @@ export async function registerRoutes(
         });
       }
       
-      const enemyPower = floor * 10 + level;
+      const enemyPower = npcPower((floor - 1) * 100 + level, level === 100);
       const totalPlayerStats = await getPlayerTotalStats(account.id);
       const playerPower = Object.values(totalPlayerStats).reduce((a, b) => a + b, 0);
-      const won = playerPower >= enemyPower * 0.8 || Math.random() > 0.3;
+      const won = playerPower >= enemyPower;
       
       if (!won) {
         return res.json({
