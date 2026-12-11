@@ -16,7 +16,6 @@ import { LoadingScreen } from "@/components/loading-screen";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { playerRanks } from "@shared/schema";
-import TutorialOverlay from "@/components/tutorial-overlay";
 import {
   Dialog,
   DialogContent,
@@ -418,29 +417,6 @@ export default function WorldMap() {
   const [, navigate] = useLocation();
   const { account, logout, refetchAccount } = useGame();
   const { toast } = useToast();
-  const [showTutorial, setShowTutorial] = useState(false);
-
-  const { data: storylineData } = useQuery<any>({
-    queryKey: ["/api/ai/storyline", account?.id],
-    queryFn: async () => {
-      if (!account?.id) return null;
-      const res = await fetch(`/api/ai/storyline/${account.id}`);
-      if (!res.ok) return null;
-      return res.json();
-    },
-    enabled: !!account?.id,
-    staleTime: 60000,
-  });
-
-  useEffect(() => {
-    if (storylineData) {
-      if (storylineData.tutorialCompleted === false) {
-        setShowTutorial(true);
-      } else {
-        setShowTutorial(false);
-      }
-    }
-  }, [storylineData]);
 
   const [selectedZone, setSelectedZone] = useState<Zone | null>(null);
   const [hoveredZone, setHoveredZone] = useState<Zone | null>(null);
@@ -761,10 +737,6 @@ export default function WorldMap() {
 
   return (
     <div className="game-page world-map-page">
-      {showTutorial && (
-        <TutorialOverlay onComplete={() => setShowTutorial(false)} />
-      )}
-
       {worldBossData?.status === "active" && (
         <div className="absolute top-0 left-0 right-0 z-[90] bg-gradient-to-r from-red-950 via-red-900 to-red-950 border-b-2 border-red-500 px-4 py-2 flex items-center justify-between animate-pulse">
           <div className="flex items-center gap-3">
