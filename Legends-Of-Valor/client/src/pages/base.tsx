@@ -13,8 +13,9 @@ import {
 import { useGame } from "@/lib/game-context";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { playerRanks } from "@shared/schema";
+import { playerRanks, hasTrainedStats } from "@shared/schema";
 import { ZoneScene } from "@/components/zone-scene";
+import { NextMilestoneCard, DailyObjectivesCard } from "@/components/progression-panels";
 import {
   Dialog,
   DialogContent,
@@ -535,13 +536,18 @@ interface FirstStep {
   building: string | null;
 }
 
-function FirstStepsPanel({ steps, onDismiss, onGo }: {
+function FirstStepsPanel({ steps, onDismiss, onGo, claimed, claiming, reward, onClaim }: {
   steps: FirstStep[];
   onDismiss: () => void;
   onGo: (step: FirstStep) => void;
+  claimed: boolean;
+  claiming: boolean;
+  reward: { gold: number; rubies: number };
+  onClaim: () => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const completedCount = steps.filter(s => s.done).length;
+  const allDone = completedCount === steps.length;
 
   return (
     <div className="flex-shrink-0 mb-3 rounded-xl border border-amber-500/40 bg-gradient-to-br from-amber-950/60 to-gray-900/80 backdrop-blur-sm overflow-hidden">
@@ -589,6 +595,20 @@ function FirstStepsPanel({ steps, onDismiss, onGo }: {
               )}
             </div>
           ))}
+          {allDone && !claimed && (
+            <button
+              onClick={onClaim}
+              disabled={claiming}
+              className="mt-1 w-full rounded-lg border border-amber-400/60 bg-amber-500/25 px-2 py-1.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/35 disabled:opacity-60"
+            >
+              {claiming
+                ? "Claiming…"
+                : `Claim starter reward: ${reward.gold.toLocaleString()} gold + ${reward.rubies} rubies`}
+            </button>
+          )}
+          {claimed && (
+            <p className="mt-1 text-[10px] text-green-400">Starter reward claimed ✓</p>
+          )}
         </div>
       )}
     </div>
@@ -1048,6 +1068,40 @@ export default function Base() {
     }
   };
 
+  // Onboarding: server-verified First Steps plus the one-off starter reward.
+  const firstStepsQuery = useQuery<{
+    steps: { id: string; done: boolean }[];
+    allDone: boolean;
+    claimed: boolean;
+    reward: { gold: number; rubies: number };
+  }>({
+    queryKey: ["/api/accounts", account?.id, "first-steps"],
+    queryFn: async () => {
+      const res = await fetch(`/api/accounts/${account?.id}/first-steps`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load first steps");
+      return res.json();
+    },
+    enabled: !!account?.id,
+  });
+
+  const claimFirstSteps = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/accounts/${account?.id}/first-steps/claim`, {});
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      toast({
+        title: "Starter reward claimed!",
+        description: `${(data?.rewards?.gold ?? 0).toLocaleString()} gold and ${data?.rewards?.rubies ?? 0} rubies added.`,
+      });
+      firstStepsQuery.refetch();
+      refetchAccount();
+    },
+    onError: (error: any) => {
+      toast({ title: "Could not claim reward", description: error?.message || "Please try again", variant: "destructive" });
+    },
+  });
+
   if (!account) return null;
 
   const FIRST_STEPS_KEY = `lov_first_steps_${account.id}`;
@@ -1066,6 +1120,8 @@ export default function Base() {
 
   const stepsProgress = getStepsProgress();
 
+  const serverSteps = firstStepsQuery.data?.steps;
+
   const firstSteps = [
     {
       id: "equip_gear",
@@ -1079,7 +1135,7 @@ export default function Base() {
       id: "train_stat",
       label: "Train a stat",
       description: "Go to Training Grounds and spend your 10 starting Training Points",
-      done: stepsProgress.train_stat === true || (account.trainingPoints || 10) < 10,
+      done: hasTrainedStats(account.stats as any, account.race as any) || stepsProgress.train_stat === true,
       route: null as string | null,
       building: "training",
     },
@@ -1092,14 +1148,6 @@ export default function Base() {
       building: null as string | null,
     },
     {
-      id: "buy_gear",
-      label: "Buy a piece of gear from the Shop",
-      description: "Visit Capital City Shop and purchase a weapon or armor",
-      done: stepsProgress.buy_gear === true,
-      route: "/shop",
-      building: null as string | null,
-    },
-    {
       id: "join_guild",
       label: "Join or create a Guild",
       description: "Visit the Guild Hall to team up with other players",
@@ -1107,13 +1155,21 @@ export default function Base() {
       route: "/guild",
       building: null as string | null,
     },
-  ];
+  ].map((step) => {
+    // The server re-checks each step before paying the reward, so it owns the
+    // truth; localStorage only fills the gap before that response arrives.
+    const verified = serverSteps?.find(s => s.id === step.id);
+    return verified ? { ...step, done: verified.done } : step;
+  });
 
   const allFirstStepsDone = firstSteps.every(s => s.done);
+  const firstStepsClaimed = firstStepsQuery.data?.claimed === true;
+  const firstStepsReward = firstStepsQuery.data?.reward ?? { gold: 2500, rubies: 50 };
   const isDismissed = (() => {
     try { return localStorage.getItem(FIRST_STEPS_DISMISSED_KEY) === "true"; } catch { return false; }
   })();
-  const showFirstSteps = !isDismissed && !allFirstStepsDone;
+  // Keep the panel visible once every step is done until the reward is claimed.
+  const showFirstSteps = !isDismissed && (!allFirstStepsDone || !firstStepsClaimed);
 
   const nextTierCost = currentTier < 8 ? [0, 500000, 5000000, 50000000, 500000000, 2500000000, 10000000000, 100000000000][currentTier] : 0;
 
@@ -1183,15 +1239,18 @@ export default function Base() {
           </span>
         </div>
 
-        {showFirstSteps && (
+        {showFirstSteps ? (
           <FirstStepsPanel
             steps={firstSteps}
+            claimed={firstStepsClaimed}
+            claiming={claimFirstSteps.isPending}
+            reward={firstStepsReward}
+            onClaim={() => claimFirstSteps.mutate()}
             onDismiss={() => {
               try { localStorage.setItem(FIRST_STEPS_DISMISSED_KEY, "true"); } catch {}
               refetchAccount();
             }}
             onGo={(step) => {
-              if (step.id === "buy_gear") saveStepDone("buy_gear");
               if (step.id === "join_guild") saveStepDone("join_guild");
               if (step.id === "train_stat") saveStepDone("train_stat");
               if (step.building) {
@@ -1201,6 +1260,11 @@ export default function Base() {
               }
             }}
           />
+        ) : (
+          <>
+            <NextMilestoneCard account={account} onGo={navigate} />
+            <DailyObjectivesCard accountId={account.id} onGo={navigate} />
+          </>
         )}
 
         {/* Base scene with backdrop */}

@@ -111,6 +111,7 @@ const STATUS_LABEL: Record<string, string> = {
   burn: "Burning", poison: "Poisoned", bleed: "Bleeding",
   weakness: "Weakened", slow: "Slowed", blind: "Blinded",
   empower: "Empowered", shield: "Shielded", regen: "Regenerating",
+  buff_str: "STR Up", buff_def: "DEF Up", buff_spd: "SPD Up", buff_int: "INT Up",
 };
 
 const ACTION_DATA = {
@@ -142,6 +143,9 @@ export default function CombatUI({
   const [playerDefeated, setPlayerDefeated] = useState(false);
   const [enemyDefeated, setEnemyDefeated] = useState(false);
   const [reactionFlash, setReactionFlash] = useState<string | null>(null);
+  // Spoils of the fight, so the victory screen can show what it was worth.
+  const [battleReward, setBattleReward] = useState<{ gold: number; trainingPoints: number } | null>(null);
+  const [battleGoldDropped, setBattleGoldDropped] = useState(0);
   const prevStateRef = useRef<CombatState | null>(null);
   const battlefieldRef = useRef<HTMLDivElement>(null);
 
@@ -169,6 +173,8 @@ export default function CombatUI({
 
       if (data.combatState?.status === "finished") {
         const isWinner = data.combatState.winnerId === currentPlayerId;
+        setBattleReward(data.npcPurse ?? null);
+        setBattleGoldDropped(data.goldDropped ?? 0);
         if (isWinner) {
           setShowVictory(true);
         } else {
@@ -367,17 +373,35 @@ export default function CombatUI({
   };
 
   if (showVictory) {
+    const damageDealt = Math.max(0, (opponentState.maxHp || 0) - (opponentState.hp || 0));
+    const goldEarned = (battleReward?.gold ?? 0) + battleGoldDropped;
     return (
       <div className="combat-scene">
         <div className="combat-backdrop combat-backdrop-arena" />
         <div className="combat-victory-screen">
           <div className="combat-victory-banner">🏆 VICTORY 🏆</div>
           <div className="combat-victory-text">You defeated {opponentState.name}!</div>
+          <div className="combat-victory-text" style={{ fontSize: "0.82em", opacity: 0.85 }}>
+            {combatState.round} rounds · {damageDealt.toLocaleString()} damage dealt
+          </div>
+          {(goldEarned > 0 || (battleReward?.trainingPoints ?? 0) > 0) && (
+            <div className="combat-victory-text" style={{ fontSize: "0.95em", color: "#ffd76a" }}>
+              {goldEarned > 0 ? `+${goldEarned.toLocaleString()} gold` : ""}
+              {battleReward?.trainingPoints ? ` · +${battleReward.trainingPoints} training points` : ""}
+            </div>
+          )}
           <div className="combat-log-mini">
             {combatState.log.slice(-5).map((entry, i) => (
               <div key={i} className="combat-log-entry">{entry}</div>
             ))}
           </div>
+          <button
+            className="combat-action-btn combat-btn-attack"
+            style={{ marginTop: 12, width: "auto", padding: "8px 20px" }}
+            onClick={() => onCombatEnd?.()}
+          >
+            <span className="combat-action-label">Continue</span>
+          </button>
         </div>
       </div>
     );
@@ -390,11 +414,26 @@ export default function CombatUI({
         <div className="combat-defeat-screen">
           <div className="combat-defeat-banner">💀 DEFEAT 💀</div>
           <div className="combat-defeat-text">You were defeated by {opponentState.name}</div>
+          <div className="combat-defeat-text" style={{ fontSize: "0.82em", opacity: 0.85 }}>
+            {combatState.round} rounds fought
+          </div>
+          {battleGoldDropped > 0 && (
+            <div className="combat-defeat-text" style={{ fontSize: "0.9em", color: "#ff9a9a" }}>
+              −{battleGoldDropped.toLocaleString()} gold
+            </div>
+          )}
           <div className="combat-log-mini">
             {combatState.log.slice(-5).map((entry, i) => (
               <div key={i} className="combat-log-entry">{entry}</div>
             ))}
           </div>
+          <button
+            className="combat-action-btn combat-btn-defend"
+            style={{ marginTop: 12, width: "auto", padding: "8px 20px" }}
+            onClick={() => onCombatEnd?.()}
+          >
+            <span className="combat-action-label">Continue</span>
+          </button>
         </div>
       </div>
     );

@@ -102,6 +102,31 @@ export const raceModifiers: Record<PlayerRace, {
   titan: { Str: 1.2, Def: 1.2, Spd: 0.8, Int: 0.9, Luck: 0.9, description: "Massive strength and defense scaling (rare unlock)", element: "Earth" },
 };
 
+/** Base attributes a fresh character of this race starts with (no training spent). */
+export function startingStatsForRace(race: PlayerRace | null | undefined): Record<string, number> {
+  const mod = (race && raceModifiers[race]) || { Str: 1, Def: 1, Spd: 1, Int: 1, Luck: 1 };
+  return {
+    Str: Math.round(10 * mod.Str),
+    Def: Math.round(10 * mod.Def),
+    Spd: Math.round(10 * mod.Spd),
+    Int: Math.round(10 * mod.Int),
+    Luck: Math.round(10 * mod.Luck),
+  };
+}
+
+/**
+ * True once the player has spent at least one training point on any attribute.
+ * Used by the onboarding checklist so the step stays done after later rewards
+ * hand training points back.
+ */
+export function hasTrainedStats(
+  stats: Record<string, number> | null | undefined,
+  race: PlayerRace | null | undefined,
+): boolean {
+  const base = startingStatsForRace(race);
+  return Object.keys(base).some((key) => (stats?.[key] ?? 0) > base[key]);
+}
+
 export const CARRY_CAPACITY_BY_RANK: Record<string, number> = {
   "Novice": 50,
   "Apprentice": 60,
@@ -2765,3 +2790,20 @@ export const playerInbox = pgTable("player_inbox", {
 export const insertPlayerInboxSchema = createInsertSchema(playerInbox).omit({ id: true, createdAt: true });
 export type InsertPlayerInbox = z.infer<typeof insertPlayerInboxSchema>;
 export type PlayerInboxMessage = typeof playerInbox.$inferSelect;
+
+// ─── Player Claims ────────────────────────────────────────────────────────────
+// Ledger of one-off rewards a player has already collected: the First Steps
+// completion bonus, daily/weekly objective payouts and comeback bonuses. The
+// composite unique index makes every claim idempotent, so a retried request can
+// never pay out twice.
+export const playerClaims = pgTable("player_claims", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  accountId: varchar("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  claimKey: text("claim_key").notNull(),
+  gold: bigint("gold", { mode: "number" }).notNull().default(0),
+  claimedAt: timestamp("claimed_at").notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("player_claims_account_key_idx").on(t.accountId, t.claimKey),
+]);
+
+export type PlayerClaim = typeof playerClaims.$inferSelect;

@@ -35,6 +35,13 @@ interface ChallengePlayer {
   wins: number;
   losses: number;
   isOnline: boolean;
+  pvpWins?: number;
+  pvpLosses?: number;
+  // Rivals carry a challenge style so encounters read like distinct players.
+  isNpc?: boolean;
+  npcStyle?: string | null;
+  npcTitle?: string | null;
+  npcTaunt?: string | null;
 }
 
 export default function Challenges() {
@@ -370,10 +377,20 @@ export default function Challenges() {
                           <div className="flex items-center gap-3">
                             <User className="w-5 h-5 text-muted-foreground" />
                             <div>
-                              <p className="font-medium">{player.username}</p>
+                              <div className="flex items-center gap-2">
+                                <p className="font-medium">{player.username}</p>
+                                {player.isNpc && player.npcTitle && (
+                                  <Badge variant="outline" className="text-[10px] border-rose-400/50 text-rose-300">
+                                    {player.npcTitle}
+                                  </Badge>
+                                )}
+                              </div>
                               <p className="text-xs text-muted-foreground">
                                 {player.pvpWins ?? 0}W - {player.pvpLosses ?? 0}L
                               </p>
+                              {player.isNpc && player.npcTaunt && (
+                                <p className="text-[10px] italic text-muted-foreground/80">“{player.npcTaunt}”</p>
+                              )}
                             </div>
                           </div>
                           <Button

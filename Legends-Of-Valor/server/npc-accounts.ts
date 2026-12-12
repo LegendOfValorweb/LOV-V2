@@ -159,6 +159,51 @@ export function isNPCAccount(username: string): boolean {
   return NPC_PLAYERS.some(npc => npc.username === username);
 }
 
+// ─── Rival personalities ──────────────────────────────────────────────────────
+// Every rival gets a stable challenge style and a line of flavour, so encounters
+// read like distinct players instead of identical stat blocks. The style drives
+// the combat AI (see NPC_BEHAVIOR_MAP in combat-engine.ts) and the win bonus.
+export type NpcStyle = "aggressive" | "defensive" | "trickster" | "balanced" | "boss";
+
+const NPC_STYLE_PROFILES: Record<NpcStyle, { title: string; taunt: string; goldMultiplier: number }> = {
+  aggressive: { title: "Berserker", taunt: "You'll be over before you blink.", goldMultiplier: 1.2 },
+  defensive:  { title: "Bulwark",   taunt: "Hit me. I'll still be standing.", goldMultiplier: 1.1 },
+  trickster:  { title: "Trickster", taunt: "You're already three steps behind.", goldMultiplier: 1.25 },
+  balanced:   { title: "Duelist",   taunt: "Show me what you've got.", goldMultiplier: 1.0 },
+  boss:       { title: "Champion",  taunt: "Nobody gets past me.", goldMultiplier: 1.5 },
+};
+
+// The founding four keep the behaviour they were designed around.
+const FOUNDING_STYLES: Record<string, NpcStyle> = {
+  ZeroChill: "trickster",
+  Rektangle: "aggressive",
+  IronMike: "defensive",
+  MainCharacter: "boss",
+};
+
+const STYLE_ORDER: NpcStyle[] = ["aggressive", "defensive", "trickster", "balanced"];
+
+function hashName(name: string): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Stable style, title, taunt and win bonus for a rival (real players get "balanced"). */
+export function getNpcProfile(username: string): {
+  isNpc: boolean;
+  style: NpcStyle;
+  title: string;
+  taunt: string;
+  goldMultiplier: number;
+} {
+  const isNpc = isNPCAccount(username);
+  const style: NpcStyle = FOUNDING_STYLES[username]
+    ?? (isNpc ? STYLE_ORDER[hashName(username) % STYLE_ORDER.length] : "balanced");
+  const profile = NPC_STYLE_PROFILES[style];
+  return { isNpc, style, title: profile.title, taunt: profile.taunt, goldMultiplier: profile.goldMultiplier };
+}
+
 // Rename NPC accounts created under an older roster to their current handles.
 async function migrateLegacyNPCNames(): Promise<void> {
   let renamed = 0;
