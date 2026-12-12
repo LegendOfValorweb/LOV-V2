@@ -6815,6 +6815,32 @@ export async function registerRoutes(
         metadata: { battleId: battle.id },
       });
 
+      // Rival guilds are run by NPCs, so they answer a challenge on the spot
+      // with their own fighters instead of leaving it pending forever.
+      const { isNPCAccount } = await import("./npc-accounts");
+      const challengedMaster = await storage.getAccount(targetGuild.masterId);
+      if (challengedMaster && isNPCAccount(challengedMaster.username)) {
+        const npcFighters = targetMembers.slice(0, 4).map((member) => member.accountId);
+        if (npcFighters.length > 0) {
+          const started = await storage.updateGuildBattle(battle.id, {
+            status: "in_progress",
+            challengedFighters: npcFighters,
+            currentRound: 1,
+          });
+          broadcastToAdmins("guildBattleStarted", {
+            battle: started,
+            challengerGuildId: guild.id,
+            challengedGuildId: targetGuildId,
+          });
+          await storage.createActivityFeed({
+            type: "guild_battle_started",
+            message: `Guild battle started: ${guild.name} vs ${targetGuild.name}!`,
+            metadata: { battleId: battle.id },
+          });
+          return res.json(started ?? battle);
+        }
+      }
+
       res.json(battle);
     } catch (error) {
       res.status(500).json({ error: "Failed to create guild battle challenge" });
@@ -9119,6 +9145,10 @@ export async function registerRoutes(
   // Initialize NPC accounts on startup
   initializeNPCAccounts().catch(err => console.error("Failed to initialize NPCs:", err));
   startNPCProgressionLoop();
+
+  // Rival guilds play guild content (dungeons, quests, zone conquest) on their own.
+  const { startNpcGuildActivityLoop } = await import("./npc-guilds");
+  startNpcGuildActivityLoop();
   
   // Player AI chat - requires valid account session
   app.post("/api/ai/chat", async (req, res) => {
@@ -18860,30 +18890,42 @@ export async function registerRoutes(
     }
   });
 
+  // Guild membership lives in guild_members (a guild master also holds the
+  // guilds.master_id reference), so resolve the caller's guild from either.
+  const resolveAccountGuildId = async (accountId: string): Promise<string | null> => {
+    const membership = await storage.getGuildMember(accountId);
+    if (membership) return membership.guildId;
+    const allGuilds = await storage.getAllGuilds();
+    return allGuilds.find((g) => g.masterId === accountId)?.id ?? null;
+  };
+
   app.post("/api/zone-conquests/:zoneId/claim", async (req, res) => {
     try {
       const { accountId } = req.body;
       const account = await storage.getAccount(accountId);
-      if (!account || !(account as any).guildId) return res.status(400).json({ error: "You must be in a guild to claim a zone" });
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const guildId = await resolveAccountGuildId(account.id);
+      if (!guildId) return res.status(400).json({ error: "You must be in a guild to claim a zone" });
 
       const existing = await db.select().from(zoneConquests).where(eq(zoneConquests.zoneId, req.params.zoneId));
       if (existing.length > 0 && existing[0].guildId) {
         return res.status(409).json({ error: "Zone is already claimed by another guild" });
       }
 
-      const guild = await storage.getGuild((account as any).guildId);
+      const guild = await storage.getGuild(guildId);
       if (!guild) return res.status(404).json({ error: "Guild not found" });
       const bank = guild.bank as any;
       if ((bank?.gold || 0) < 5000) {
         return res.status(400).json({ error: "Your guild needs at least 5,000 gold in the bank to claim a zone" });
       }
 
-      await db.update(guildsTable).set({ bank: { ...bank, gold: (bank.gold || 0) - 5000 } }).where(eq(guildsTable.id, (account as any).guildId));
+      await db.update(guildsTable).set({ bank: { ...bank, gold: (bank.gold || 0) - 5000 } }).where(eq(guildsTable.id, guildId));
 
       if (existing.length > 0) {
-        await db.update(zoneConquests).set({ guildId: (account as any).guildId, conqueredAt: new Date(), defensePoints: 100 }).where(eq(zoneConquests.zoneId, req.params.zoneId));
+        await db.update(zoneConquests).set({ guildId, conqueredAt: new Date(), defensePoints: 100 }).where(eq(zoneConquests.zoneId, req.params.zoneId));
       } else {
-        await db.insert(zoneConquests).values({ zoneId: req.params.zoneId, guildId: (account as any).guildId, taxRate: 5, defensePoints: 100 });
+        await db.insert(zoneConquests).values({ zoneId: req.params.zoneId, guildId, taxRate: 5, defensePoints: 100 });
       }
       res.json({ success: true, message: "Zone claimed!" });
     } catch (error) {
@@ -18895,15 +18937,18 @@ export async function registerRoutes(
     try {
       const { accountId } = req.body;
       const account = await storage.getAccount(accountId);
-      if (!account || !(account as any).guildId) return res.status(400).json({ error: "You must be in a guild to attack a zone" });
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const guildId = await resolveAccountGuildId(account.id);
+      if (!guildId) return res.status(400).json({ error: "You must be in a guild to attack a zone" });
 
       const rows = await db.select().from(zoneConquests).where(eq(zoneConquests.zoneId, req.params.zoneId));
       if (rows.length === 0 || !rows[0].guildId) return res.status(400).json({ error: "Zone is not claimed" });
-      if (rows[0].guildId === (account as any).guildId) return res.status(400).json({ error: "Cannot attack your own zone" });
+      if (rows[0].guildId === guildId) return res.status(400).json({ error: "Cannot attack your own zone" });
 
       const newDefense = (rows[0].defensePoints || 100) - 10;
       if (newDefense <= 0) {
-        await db.update(zoneConquests).set({ guildId: (account as any).guildId, defensePoints: 100, conqueredAt: new Date() }).where(eq(zoneConquests.zoneId, req.params.zoneId));
+        await db.update(zoneConquests).set({ guildId, defensePoints: 100, conqueredAt: new Date() }).where(eq(zoneConquests.zoneId, req.params.zoneId));
         return res.json({ success: true, conquered: true, message: "Zone conquered! Your guild now controls this zone." });
       } else {
         await db.update(zoneConquests).set({ defensePoints: newDefense }).where(eq(zoneConquests.zoneId, req.params.zoneId));
