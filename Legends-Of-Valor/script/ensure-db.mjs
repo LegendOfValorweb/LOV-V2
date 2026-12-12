@@ -92,6 +92,14 @@ const SCHEMA_PATCHES = [
      claimed_at timestamp NOT NULL DEFAULT now()
    )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS player_claims_account_key_idx ON public.player_claims (account_id, claim_key)`,
+  // Quest columns added after the first release. A database created before them
+  // never gets them from migrations/, and every quest read and insert selects
+  // the whole row — so one missing column makes the admin quest list fail and
+  // both quick-start and custom quest creation return a 500.
+  `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS expires_at timestamp`,
+  `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS recurring_type text NOT NULL DEFAULT 'none'`,
+  `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS last_reset_at timestamp`,
+  `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS is_quick_start boolean NOT NULL DEFAULT false`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk
