@@ -96,6 +96,11 @@ export default function Quests() {
     enabled: !!account,
   });
 
+  const { data: rewardRequests = [] } = useQuery<any[]>({
+    queryKey: ["/api/accounts", account?.id, "quest-reward-requests"],
+    enabled: !!account,
+  });
+
   const acceptMutation = useMutation({
     mutationFn: async (questId: string) => {
       return apiRequest("POST", `/api/accounts/${account?.id}/quests/${questId}/accept`);
@@ -114,6 +119,34 @@ export default function Quests() {
         description: error?.message || "This quest may already be taken.",
         variant: "destructive",
       });
+    },
+  });
+
+  // Ask an admin to pay out a finished quest. The server verifies the quest's
+  // objective against saved progress first and returns the checks it ran.
+  const requestRewardMutation = useMutation({
+    mutationFn: async (questId: string) => {
+      return apiRequest("POST", `/api/accounts/${account?.id}/quests/${questId}/request-reward`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "quest-reward-requests"] });
+      toast({
+        title: "Reward requested",
+        description: "The game verified your progress. An admin will review the payout.",
+      });
+    },
+    onError: (error: any) => {
+      const raw = String(error?.message || "");
+      let description = "Quest completion could not be verified yet.";
+      try {
+        const parsed = JSON.parse(raw.slice(raw.indexOf("{")));
+        if (parsed?.error) description = parsed.error;
+        const failed = Array.isArray(parsed?.checks) ? parsed.checks.filter((c: any) => !c.met) : [];
+        if (failed.length > 0) {
+          description += " " + failed.map((c: any) => `${c.label} (${c.detail})`).join("; ");
+        }
+      } catch {}
+      toast({ title: "Not verified yet", description, variant: "destructive", duration: 9000 });
     },
   });
 
@@ -368,8 +401,34 @@ export default function Quests() {
                             <RewardsList rewards={assignment.quest.rewards} />
                           </div>
                         </CardContent>
-                        <CardFooter className="text-sm text-muted-foreground">
-                          Waiting for admin to mark as complete...
+                        <CardFooter className="flex flex-wrap items-center gap-2">
+                          {(() => {
+                            const request = rewardRequests.find((r: any) => r.assignmentId === assignment.id);
+                            if (request?.status === "pending") {
+                              return (
+                                <Badge className="bg-amber-500/20 text-amber-400">
+                                  Reward requested — awaiting admin review
+                                </Badge>
+                              );
+                            }
+                            return (
+                              <>
+                                <Button
+                                  size="sm"
+                                  onClick={() => requestRewardMutation.mutate(assignment.questId)}
+                                  disabled={requestRewardMutation.isPending}
+                                >
+                                  <Gift className="h-4 w-4 mr-1" />
+                                  Request Reward
+                                </Button>
+                                <span className="text-xs text-muted-foreground">
+                                  {request?.status === "rejected"
+                                    ? "Your last request was declined — finish the objective and try again."
+                                    : "Finish the objective, then request the payout. The game checks your progress first."}
+                                </span>
+                              </>
+                            );
+                          })()}
                         </CardFooter>
                       </Card>
                     ))}

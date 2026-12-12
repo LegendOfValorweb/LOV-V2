@@ -4,6 +4,7 @@ import { Map, Crown, Coins, Zap, Gem } from "lucide-react";
 import { useGame } from "@/lib/game-context";
 import { useState, useEffect } from "react";
 import GameBackground from "@/components/game-background";
+import { characterSkinArtwork } from "@/lib/skins-data";
 
 interface PageLayoutProps {
   children: React.ReactNode;
@@ -66,18 +67,19 @@ export function PageLayout({ children, title, backdrop, showPlayerInfo = true }:
 
   const getPortraitPath = () => {
     if (!account) return '/portraits/human_male.png';
-    if (account.equippedCharacterSkin && account.equippedCharacterSkin !== 'default') {
-      return `/skins/character/${account.equippedCharacterSkin}.png`;
-    }
-    if (account.portrait) {
-      if (account.portrait.startsWith('skins/')) return `/${account.portrait}.png`;
-      if (account.portrait.includes('/')) return account.portrait;
-      return `/portraits/${account.portrait}.png`;
-    }
-    if (account.race && account.gender) return `/portraits/${account.race}_${account.gender}.png`;
-    return '/portraits/human_male.png';
+    const basePortrait = account.portrait
+      ? account.portrait.startsWith('skins/')
+        ? `/${account.portrait}.png`
+        : account.portrait.includes('/')
+          ? account.portrait
+          : `/portraits/${account.portrait}.png`
+      : account.race && account.gender
+        ? `/portraits/${account.race}_${account.gender}.png`
+        : '/portraits/human_male.png';
+    return characterSkinArtwork(account.equippedCharacterSkin, basePortrait).src;
   };
   const portraitPath = getPortraitPath();
+  const portraitFilter = characterSkinArtwork(account?.equippedCharacterSkin, '').filter;
 
   const zoneIcon = ZONE_ICONS[title] || "⚔";
   const energy = energyData?.energy ?? account?.energy ?? 50;
@@ -114,6 +116,7 @@ export function PageLayout({ children, title, backdrop, showPlayerInfo = true }:
                     src={portraitPath}
                     alt={account.username}
                     className="pl-portrait-img"
+                    style={{ filter: portraitFilter }}
                     onError={(e) => {
                       (e.target as HTMLImageElement).src = "/portraits/human_male.png";
                     }}

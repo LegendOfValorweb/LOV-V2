@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { QuestRewardRequests } from "@/components/quest-reward-requests";
 import {
   Table,
   TableBody,
@@ -1723,6 +1724,10 @@ export default function Admin() {
               <Target className="w-4 h-4" />
               Quests
             </TabsTrigger>
+            <TabsTrigger value="reward_requests" className="gap-2">
+              <Gift className="w-4 h-4" />
+              Quest Rewards
+            </TabsTrigger>
             <TabsTrigger value="guilds" className="gap-2">
               <Castle className="w-4 h-4" />
               Guilds
@@ -2600,6 +2605,10 @@ export default function Admin() {
                 </Table>
               </div>
             )}
+          </TabsContent>
+
+          <TabsContent value="reward_requests">
+            <QuestRewardRequests />
           </TabsContent>
 
           <TabsContent value="quests">

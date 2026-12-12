@@ -17,6 +17,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { PlayerInboxMessage } from "@shared/schema";
+import { QuestRewardRequests } from "@/components/quest-reward-requests";
 
 const CATEGORY_STYLES: Record<
   string,
@@ -177,6 +178,13 @@ export default function Inbox() {
       </header>
 
       <div className="container mx-auto px-4 py-6 max-w-3xl space-y-4">
+        {/* Admins review quest reward requests right here, in their in-game inbox. */}
+        {account?.role === "admin" && (
+          <div className="rounded-lg border border-amber-500/30 bg-black/30 p-4">
+            <QuestRewardRequests compact />
+          </div>
+        )}
+
         <div className="flex gap-2">
           <Button
             variant={filter === "all" ? "default" : "outline"}

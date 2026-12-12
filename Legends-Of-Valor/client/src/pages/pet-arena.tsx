@@ -65,6 +65,7 @@ export default function PetArena() {
   const [selectedOpponent, setSelectedOpponent] = useState<Opponent | null>(null);
   const [selectedPets, setSelectedPets] = useState<string[]>([]);
   const [goldWager, setGoldWager] = useState(0);
+  const [practiceResult, setPracticeResult] = useState<any>(null);
   const [respondDialogOpen, setRespondDialogOpen] = useState(false);
   const [respondBattle, setRespondBattle] = useState<PetBattle | null>(null);
   const [respondPets, setRespondPets] = useState<string[]>([]);
@@ -148,6 +149,21 @@ export default function PetArena() {
     },
     onError: (error: any) => {
       toast({ title: "Error", description: error.message || "Failed to fight", variant: "destructive" });
+    },
+  });
+
+  const practiceMutation = useMutation({
+    mutationFn: async () => {
+      return apiRequest("POST", `/api/pet-arena/practice`, {});
+    },
+    onSuccess: (result: any) => {
+      setPracticeResult(result);
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts/me"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "pets"] });
+      toast({ title: result.victory ? "Victory!" : result.draw ? "Draw" : "Defeat", description: result.message });
+    },
+    onError: (error: any) => {
+      toast({ title: "Practice failed", description: error.message || "Could not start a practice battle", variant: "destructive" });
     },
   });
 
@@ -330,6 +346,43 @@ export default function PetArena() {
             </CardContent>
           </Card>
         </div>
+
+        <Card className="bg-card/80 backdrop-blur">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Zap className="h-5 w-5 text-emerald-500" />
+              Practice Bout
+            </CardTitle>
+            <CardDescription>Fight an arena handler right now — no second player needed. Your three strongest pets battle three scaled opponents.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <Button
+              className="w-full"
+              onClick={() => practiceMutation.mutate()}
+              disabled={playerPets.length < 3 || practiceMutation.isPending}
+            >
+              <Swords className="h-4 w-4 mr-2" />
+              {practiceMutation.isPending ? "Fighting…" : "Start Practice Battle"}
+            </Button>
+            {practiceResult && (
+              <div className={`rounded-lg border p-3 space-y-2 ${practiceResult.victory ? "border-emerald-600 bg-emerald-950/30" : practiceResult.draw ? "border-amber-600 bg-amber-950/30" : "border-red-700 bg-red-950/30"}`}>
+                <div className="flex items-center justify-between">
+                  <span className="font-bold">vs {practiceResult.handlerName}</span>
+                  <Badge className={practiceResult.victory ? "bg-emerald-600" : practiceResult.draw ? "bg-amber-600" : "bg-red-600"}>
+                    {practiceResult.victory ? "Victory" : practiceResult.draw ? "Draw" : "Defeat"}
+                  </Badge>
+                </div>
+                <p className="text-sm text-muted-foreground">Score: {practiceResult.playerWins} - {practiceResult.handlerWins}</p>
+                {practiceResult.rounds?.map((round: any) => (
+                  <p key={round.round} className="text-xs text-muted-foreground bg-black/30 rounded px-2 py-1">
+                    Round {round.round}: {round.petName} ({round.petPower}) vs Handler ({round.opponentPower}) — {round.winner === "player" ? "won" : "lost"}
+                  </p>
+                ))}
+                <p className="text-xs text-amber-300">{practiceResult.message}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         <Card className="bg-card/80 backdrop-blur">
           <CardHeader>

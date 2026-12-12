@@ -1199,7 +1199,7 @@ export default function Pets() {
                         </div>
                       </div>
                       <div className="flex gap-1 shrink-0">
-                        {[1, 10, 100].map(amt => {
+                        {[1, 10, 100, 10_000].map(amt => {
                           const cost = amt * 10;
                           const canAfford = (account?.soulShards || 0) >= cost;
                           return (

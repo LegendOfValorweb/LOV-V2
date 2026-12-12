@@ -10,7 +10,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import {
   Sparkles, Gift, Crown, Star, Sword, ArrowLeft, Check,
-  Package, Coins, Fish, Hammer, Users, Swords, Heart,
+  Package, Coins, Fish, Hammer, Users, Swords, Heart, Pickaxe, Gem,
 } from "lucide-react";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -34,6 +34,8 @@ const CATEGORY_ICONS: Record<ValorPackCategory, React.ReactNode> = {
   crafting: <Hammer className="w-4 h-4" />,
   guild: <Users className="w-4 h-4" />,
   arena: <Swords className="w-4 h-4" />,
+  materials: <Pickaxe className="w-4 h-4" />,
+  gems: <Gem className="w-4 h-4" />,
   legendary: <Crown className="w-4 h-4" />,
 };
 
@@ -47,6 +49,8 @@ const CATEGORY_STYLES: Record<ValorPackCategory, { card: string; icon: string }>
   crafting: { card: "from-orange-500/40 to-amber-700/40 border-orange-400/50", icon: "from-orange-500 to-amber-700" },
   guild: { card: "from-indigo-500/40 to-violet-700/40 border-indigo-400/50", icon: "from-indigo-500 to-violet-700" },
   arena: { card: "from-rose-500/40 to-red-700/40 border-rose-400/50", icon: "from-rose-500 to-red-700" },
+  materials: { card: "from-stone-500/40 to-neutral-700/40 border-stone-400/50", icon: "from-stone-500 to-neutral-700" },
+  gems: { card: "from-teal-500/40 to-emerald-700/40 border-teal-400/50", icon: "from-teal-500 to-emerald-700" },
   legendary: { card: "from-yellow-500/40 to-orange-700/40 border-yellow-400/50", icon: "from-yellow-500 to-orange-600" },
 };
 

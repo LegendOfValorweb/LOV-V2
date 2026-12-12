@@ -4,6 +4,7 @@ import { useGame } from "@/lib/game-context";
 import { SettingsPanel } from "@/components/settings-panel";
 import { DailyLoginModal } from "@/components/daily-login-modal";
 import { useToast } from "@/hooks/use-toast";
+import { characterSkinArtwork } from "@/lib/skins-data";
 
 const RANK_LEVELS: Record<string, number> = {
   "Novice": 1, "Apprentice": 2, "Initiate": 3, "Journeyman": 4,
@@ -373,17 +374,19 @@ export function GameHUD() {
   const energyPercent = Math.min(100, (energy / maxEnergy) * 100);
 
   const getPortraitPath = () => {
-    if (account.equippedCharacterSkin && account.equippedCharacterSkin !== 'default') {
-      return `/skins/character/${account.equippedCharacterSkin}.png`;
-    }
-    if (account.portrait) {
-      if (account.portrait.startsWith('skins/')) return `/${account.portrait}.png`;
-      if (account.portrait.includes('/')) return account.portrait;
-      return `/portraits/${account.portrait}.png`;
-    }
-    if (account.race && account.gender) return `/portraits/${account.race}_${account.gender}.png`;
-    return '/portraits/human_male.png';
+    const basePortrait = account.portrait
+      ? account.portrait.startsWith('skins/')
+        ? `/${account.portrait}.png`
+        : account.portrait.includes('/')
+          ? account.portrait
+          : `/portraits/${account.portrait}.png`
+      : account.race && account.gender
+        ? `/portraits/${account.race}_${account.gender}.png`
+        : '/portraits/human_male.png';
+    return characterSkinArtwork(account.equippedCharacterSkin, basePortrait).src;
   };
+
+  const portraitFilter = characterSkinArtwork(account.equippedCharacterSkin, '').filter;
 
   return (
     <div className="game-hud">
@@ -574,6 +577,7 @@ export function GameHUD() {
             src={getPortraitPath()}
             alt={account.username}
             className="hud-player-portrait"
+            style={{ filter: portraitFilter }}
             onError={(e) => { (e.target as HTMLImageElement).src = "/portraits/human_male.png"; }}
           />
           <div className="hud-player-info">

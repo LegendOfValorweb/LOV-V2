@@ -289,15 +289,39 @@ export const playerStatsSchema = z.object({
 
 export type PlayerStats = z.infer<typeof playerStatsSchema>;
 
+// The first weapon slot is always available. The Base Weapon Locker unlocks the
+// extra weapon slots (weapon2 … weapon8) — see weaponSlotCount below.
+export const EXTRA_WEAPON_SLOTS = ["weapon2", "weapon3", "weapon4", "weapon5", "weapon6", "weapon7", "weapon8"] as const;
+
 export const equippedSchema = z.object({
   weapon: z.string().nullable(),
   armor: z.string().nullable(),
   accessory1: z.string().nullable(),
   accessory2: z.string().nullable(),
   shield: z.string().nullable().optional(),
+  weapon2: z.string().nullable().optional(),
+  weapon3: z.string().nullable().optional(),
+  weapon4: z.string().nullable().optional(),
+  weapon5: z.string().nullable().optional(),
+  weapon6: z.string().nullable().optional(),
+  weapon7: z.string().nullable().optional(),
+  weapon8: z.string().nullable().optional(),
 });
 
 export type Equipped = z.infer<typeof equippedSchema>;
+
+/** Weapon Locker level 1 = 2 usable weapon slots, +2 per further level (max 8). */
+export const MAX_WEAPON_SLOTS = 8;
+export function weaponSlotCount(weaponLockerLevel: number): number {
+  const level = Math.max(1, Math.floor(weaponLockerLevel || 1));
+  return Math.min(MAX_WEAPON_SLOTS, level * 2);
+}
+
+/** Slot keys that are currently usable for weapons, given the locker level. */
+export function usableWeaponSlots(weaponLockerLevel: number): string[] {
+  const count = weaponSlotCount(weaponLockerLevel);
+  return ["weapon", ...EXTRA_WEAPON_SLOTS.slice(0, count - 1)];
+}
 
 export type CombatLogEntry = {
   timestamp: string;
@@ -1335,6 +1359,35 @@ export type Quest = typeof quests.$inferSelect;
 export const insertQuestAssignmentSchema = createInsertSchema(questAssignments).omit({ id: true });
 export type InsertQuestAssignment = z.infer<typeof insertQuestAssignmentSchema>;
 export type QuestAssignment = typeof questAssignments.$inferSelect;
+
+// ─── Quest reward requests ────────────────────────────────────────────────────
+// A player who finished a quest asks an admin to pay it out. The server stores
+// the verification snapshot it checked at request time, so the admin reviews
+// evidence instead of trusting the player's word. Approving applies the quest
+// rewards once; the assignment is then marked rewarded.
+export const questRewardRequestStatuses = ["pending", "approved", "rejected"] as const;
+export type QuestRewardRequestStatus = typeof questRewardRequestStatuses[number];
+
+export const questRewardRequests = pgTable("quest_reward_requests", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  questId: varchar("quest_id").notNull().references(() => quests.id, { onDelete: "cascade" }),
+  assignmentId: varchar("assignment_id").notNull().references(() => questAssignments.id, { onDelete: "cascade" }),
+  accountId: varchar("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  status: text("status").notNull().$type<QuestRewardRequestStatus>().default("pending"),
+  // Verification checks the server ran at request time (label/met/detail).
+  checks: jsonb("checks").notNull().default([]).$type<{ label: string; met: boolean; detail: string }[]>(),
+  note: text("note"),
+  reviewedBy: varchar("reviewed_by").references(() => accounts.id),
+  reviewedAt: timestamp("reviewed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("quest_reward_requests_account_idx").on(t.accountId),
+  index("quest_reward_requests_status_idx").on(t.status),
+]);
+
+export const insertQuestRewardRequestSchema = createInsertSchema(questRewardRequests).omit({ id: true, createdAt: true });
+export type InsertQuestRewardRequest = z.infer<typeof insertQuestRewardRequestSchema>;
+export type QuestRewardRequest = typeof questRewardRequests.$inferSelect;
 
 // Guild system
 export const guildBankSchema = z.object({

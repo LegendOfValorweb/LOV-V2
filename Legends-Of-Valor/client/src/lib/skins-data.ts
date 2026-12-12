@@ -308,6 +308,24 @@ export function applySkinStyle(skinId: string | null | undefined): { filter?: st
   };
 }
 
+/**
+ * Portrait + filter for a player's equipped character skin.
+ * Legacy skins ship their own PNG under /skins/character; wardrobe skins are
+ * recolours of the race portrait, so they keep the race artwork and apply the
+ * skin's CSS filter instead of pointing at a file that does not exist.
+ */
+export function characterSkinArtwork(
+  equippedSkin: string | null | undefined,
+  racePortraitSrc: string,
+): { src: string; filter?: string } {
+  if (!equippedSkin || equippedSkin === "default") return { src: racePortraitSrc };
+  const skin = getSkinById(equippedSkin);
+  if (skin) {
+    return { src: racePortraitSrc, filter: skin.cssFilter === "none" ? undefined : skin.cssFilter };
+  }
+  return { src: `/skins/character/${equippedSkin}.png` };
+}
+
 export const RARITY_LABEL_COLORS: Record<string, string> = {
   common: "#9ca3af",
   rare: "#60a5fa",

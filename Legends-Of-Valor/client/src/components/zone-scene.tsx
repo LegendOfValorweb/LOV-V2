@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, ReactNode } from "react";
 import { useLocation } from "wouter";
 import { useGame } from "@/lib/game-context";
+import { characterSkinArtwork } from "@/lib/skins-data";
 
 interface InteractableObject {
   id: string;
@@ -127,19 +128,16 @@ export function ZoneScene({
 
   const getPortraitPath = useCallback(() => {
     if (!account) return "/portraits/human_male.png";
-    if (
-      (account as any).equippedCharacterSkin &&
-      (account as any).equippedCharacterSkin !== "default"
-    ) {
-      return `/skins/character/${(account as any).equippedCharacterSkin}.png`;
-    }
-    if (account.portrait) {
-      if (account.portrait.startsWith("skins/")) return `/${account.portrait}.png`;
-      if (account.portrait.includes("/")) return account.portrait;
-      return `/portraits/${account.portrait}.png`;
-    }
-    if (account.race && account.gender)
-      return `/portraits/${account.race}_${account.gender}.png`;
+    const basePortrait = account.portrait
+      ? account.portrait.startsWith("skins/")
+        ? `/${account.portrait}.png`
+        : account.portrait.includes("/")
+          ? account.portrait
+          : `/portraits/${account.portrait}.png`
+      : account.race && account.gender
+        ? `/portraits/${account.race}_${account.gender}.png`
+        : "/portraits/human_male.png";
+    return characterSkinArtwork((account as any).equippedCharacterSkin, basePortrait).src;
     return "/portraits/human_male.png";
   }, [account]);
 
