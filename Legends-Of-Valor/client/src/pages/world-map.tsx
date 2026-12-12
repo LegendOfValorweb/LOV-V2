@@ -9,7 +9,7 @@ import {
   Trees, Gem, Fish, Shield, Flame, Map, Home, Lock,
   Package, ShoppingBag, Users, LogOut, MessageCircle,
   Crown, Coins, Heart, Target, Zap, Sparkles, Palette, Trophy,
-  Scroll, Dices, Hammer, BookOpen, Eye, Star, Globe
+  Scroll, Dices, Hammer, BookOpen, Eye, Star, Globe, Gavel
 } from "lucide-react";
 import { useGame } from "@/lib/game-context";
 import { LoadingScreen } from "@/components/loading-screen";
@@ -62,6 +62,17 @@ const zones: Zone[] = [
     activities: ["Shop", "Trading", "Guild Hall", "Quest Board"],
     coordinates: { x: 32, y: 48 },
     route: "/shop",
+  },
+  {
+    id: "auction-house",
+    name: "Auction House",
+    description: "Bid on rare gear, skills, and treasures listed by other players.",
+    landmark: "auction",
+    difficulty: "starter",
+    pvpEnabled: false,
+    activities: ["Auctions", "Bidding", "Rare Items"],
+    coordinates: { x: 36, y: 58 },
+    route: "/auction-house",
   },
   {
     id: "mystic-tower",
@@ -392,6 +403,7 @@ function LandmarkIcon({ landmark, className = "" }: { landmark: string; classNam
     case "hellgate":     return <Flame className={baseClass} />;
     case "valorshop":    return <Coins className={baseClass} />;
     case "cosmetics":    return <Palette className={baseClass} />;
+    case "auction":      return <Gavel className={baseClass} />;
     case "casino":       return <Dices className={baseClass} />;
     case "forge":        return <Hammer className={baseClass} />;
     case "sanctum":      return <BookOpen className={baseClass} />;

@@ -5487,7 +5487,8 @@ export async function registerRoutes(
 
   // ==================== GUILD SYSTEM ====================
 
-  const MAX_GUILD_MEMBERS = 4;
+  // Member cap grows with guild level (matches the client: 2 + level * 3)
+  const getGuildMemberCap = (level: number | null | undefined) => 2 + (level || 1) * 3;
 
   // Admin: Get all guilds with member details
   app.get("/api/admin/guilds", async (req, res) => {
@@ -5690,8 +5691,9 @@ export async function registerRoutes(
       }
 
       const members = await storage.getGuildMembers(guild.id);
-      if (members.length >= MAX_GUILD_MEMBERS) {
-        return res.status(400).json({ error: "Guild is full (max 4 members)" });
+      const memberCap = getGuildMemberCap(guild.level);
+      if (members.length >= memberCap) {
+        return res.status(400).json({ error: `Guild is full (max ${memberCap} members)` });
       }
 
       // Check if player already in a guild
@@ -5753,8 +5755,9 @@ export async function registerRoutes(
       }
 
       const members = await storage.getGuildMembers(guild.id);
-      if (members.length >= MAX_GUILD_MEMBERS) {
-        return res.status(400).json({ error: "Guild is full" });
+      const memberCap = getGuildMemberCap(guild.level);
+      if (members.length >= memberCap) {
+        return res.status(400).json({ error: `Guild is full (max ${memberCap} members)` });
       }
 
       // Check if player already in a guild
@@ -6130,6 +6133,27 @@ export async function registerRoutes(
     }
   });
 
+  // Get all players (for PvP challenges) — safe public fields only, includes NPC accounts
+  app.get("/api/players", authMiddleware, async (_req: AuthRequest, res) => {
+    try {
+      const allAccounts = await storage.getAllAccounts();
+      const players = allAccounts
+        .filter(a => a.role === "player")
+        .map(a => ({
+          id: a.id,
+          username: a.username,
+          rank: a.rank,
+          race: a.race,
+          wins: a.wins,
+          losses: a.losses,
+          isOnline: activeSessions.has(a.id),
+        }));
+      res.json(players);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch players" });
+    }
+  });
+
   // Get all players (for inviting)
   app.get("/api/players/available-for-guild", async (_req, res) => {
     try {
@@ -6404,10 +6428,16 @@ export async function registerRoutes(
         );
         const updatedBuffs = [...existingBuffs, newBuff];
 
+        // A cleared dungeon advances the guild 5 floors and grants guild experience
+        const newDungeonFloor = Math.min(100, (guild.dungeonFloor || 1) + 5);
+        const newGuildExp = ((guild as any).experience || 0) + 250 * tier;
+
         await db.update(guildsTable).set({
           dungeonsCompleted: newDungeonsCompleted,
           unityCoins: newUnityCoins,
           guildBuffs: updatedBuffs,
+          dungeonFloor: newDungeonFloor,
+          experience: newGuildExp,
         }).where(eq(guildsTable.id, guild.id));
 
         for (const member of members) {
@@ -6427,6 +6457,8 @@ export async function registerRoutes(
           dungeonTier: tier,
           buff: newBuff,
           participants: onlineMembers.length,
+          dungeonFloor: newDungeonFloor,
+          guildExperience: newGuildExp,
           combinedStats,
           npcStats,
         });
@@ -10006,6 +10038,13 @@ export async function registerRoutes(
         });
       }
       
+      // Check cleared dungeons requirement
+      if ((guild.dungeonsCompleted || 0) < nextRequirement.minDungeonsCompleted) {
+        return res.status(400).json({
+          error: `Clear ${nextRequirement.minDungeonsCompleted} guild dungeon(s) first (current: ${guild.dungeonsCompleted || 0})`
+        });
+      }
+
       // Check gold requirement in bank
       if ((guild.bank.gold || 0) < nextRequirement.goldCost) {
         return res.status(400).json({ 

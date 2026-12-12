@@ -700,7 +700,7 @@ export default function GuildPage() {
     },
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "guild"] });
-      toast({ title: "Guild Leveled Up!", description: `Your guild is now level ${data.newLevel}!` });
+      toast({ title: "Guild Leveled Up!", description: `Your guild is now level ${data.level}!` });
     },
     onError: (error: any) => {
       toast({ title: "Level Up Failed", description: error.message || "Cannot level up guild", variant: "destructive" });

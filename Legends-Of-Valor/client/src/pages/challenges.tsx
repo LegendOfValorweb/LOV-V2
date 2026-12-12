@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import type { Challenge, Account } from "@shared/schema";
+import type { Challenge } from "@shared/schema";
 import { useGame } from "@/lib/game-context";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +27,16 @@ interface ChallengeWithNames extends Challenge {
   challengedOnline: boolean;
 }
 
+interface ChallengePlayer {
+  id: string;
+  username: string;
+  rank: string;
+  race: string | null;
+  wins: number;
+  losses: number;
+  isOnline: boolean;
+}
+
 export default function Challenges() {
   const [, navigate] = useLocation();
   const { account, logout } = useGame();
@@ -46,8 +56,8 @@ export default function Challenges() {
     enabled: !!account?.id,
   });
 
-  const { data: allPlayers = [] } = useQuery<Account[]>({
-    queryKey: ["/api/accounts"],
+  const { data: allPlayers = [] } = useQuery<ChallengePlayer[]>({
+    queryKey: ["/api/players"],
   });
 
   const otherPlayers = useMemo(() => {

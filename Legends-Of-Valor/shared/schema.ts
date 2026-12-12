@@ -1850,7 +1850,7 @@ export const PET_REVIVE_CONSUMABLE_COST = 500;
 export const guildLevelRequirements = [
   { level: 1, minDungeonFloor: 0, minDungeonsCompleted: 0, goldCost: 0 },
   { level: 2, minDungeonFloor: 1, minDungeonsCompleted: 0, goldCost: 5_000_000 },
-  { level: 3, minDungeonFloor: 5, minDungeonsCompleted: 0, goldCost: 15_000_000 },
+  { level: 3, minDungeonFloor: 1, minDungeonsCompleted: 0, goldCost: 15_000_000 },
   { level: 4, minDungeonFloor: 10, minDungeonsCompleted: 1, goldCost: 40_000_000 },
   { level: 5, minDungeonFloor: 15, minDungeonsCompleted: 1, goldCost: 100_000_000 },
   { level: 6, minDungeonFloor: 20, minDungeonsCompleted: 1, goldCost: 250_000_000 },
