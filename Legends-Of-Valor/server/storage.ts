@@ -203,6 +203,8 @@ function evictAcct(id: string): void {
 // Exported so routes.ts can evict after direct db.update calls (bypassing storage methods)
 export function evictAccountCache(id: string): void { evictAcct(id); }
 export function evictAllAccountCache(): void { _accId.clear(); _accUsr.clear(); }
+/** Exported so routes.ts can evict after direct inventory db writes (gems, reforging). */
+export function evictInventoryCache(accountId: string): void { _inv.delete(accountId); }
 // ─────────────────────────────────────────────────────────────────────────────
 
 export class DatabaseStorage implements IStorage {

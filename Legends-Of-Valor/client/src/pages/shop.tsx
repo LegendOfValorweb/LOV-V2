@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Item, ItemTier, ItemType } from "@shared/schema";
 import { playerRanks } from "@shared/schema";
 import { ALL_ITEMS, TIER_LABELS } from "@/lib/items-data";
+import { getItemImage } from "@/lib/item-images";
 import { useGame } from "@/lib/game-context";
 import { useZoneDiscovery } from "@/hooks/use-zone-discovery";
 import { Button } from "@/components/ui/button";
@@ -457,9 +458,16 @@ export default function Shop() {
                       <span style={{ fontSize: "1rem", opacity: 0.4 }}>🔒</span>
                     ) : (
                       <>
-                        <span className="rpg-shop-slot-icon">
-                          {isOwned ? "✓" : ITEM_TYPE_ICONS[item.type] || "?"}
-                        </span>
+                        {isOwned ? (
+                          <span className="rpg-shop-slot-icon" style={{ color: "hsl(142 60% 55%)" }}>✓</span>
+                        ) : (
+                          <img
+                            src={getItemImage(item)}
+                            alt={item.name}
+                            loading="lazy"
+                            style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 2 }}
+                          />
+                        )}
                         <span className="rpg-shop-slot-price">
                           {formatPrice(item.price)}
                           {(() => {

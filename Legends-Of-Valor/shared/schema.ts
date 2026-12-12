@@ -760,8 +760,10 @@ export const inventoryItems = pgTable("inventory_items", {
   maxDurability: integer("max_durability").notNull().default(100),
   purchasedAt: timestamp("purchased_at").notNull().defaultNow(),
   sockets: integer("sockets").notNull().default(0),
-  gems: jsonb("gems").notNull().default([]).$type<{id: string; stats: Partial<Stats>}[]>(),
+  gems: jsonb("gems").notNull().default([]).$type<{gemId: string; stats: Partial<Stats>}[]>(),
   enchantments: jsonb("enchantments").notNull().default([]).$type<{stat: string; bonus: number; level: number}[]>(),
+  /** Reforge level (+0 … +10). Each level multiplies the item's own stats. */
+  upgradeLevel: integer("upgrade_level").notNull().default(0),
 }, (t) => [
   index("inv_items_account_id_idx").on(t.accountId),
   index("inv_items_item_id_idx").on(t.itemId),
