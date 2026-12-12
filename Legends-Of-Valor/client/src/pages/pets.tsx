@@ -12,8 +12,9 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { 
   Heart, Package, ShoppingBag, LogOut, Swords, Calendar, 
-  Sparkles, Zap, Clover, Flame, ArrowUp, Plus, Minus, Target, ScrollText, Trophy, Coins, GitMerge, ArrowLeftRight, Palette
+  Sparkles, Zap, Clover, Flame, ArrowUp, Plus, Minus, Target, ScrollText, Trophy, Coins, GitMerge, ArrowLeftRight, Palette, Pencil
 } from "lucide-react";
+import { PET_RENAME_COST } from "@shared/balance";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ZoneScene } from "@/components/zone-scene";
 import {
@@ -105,6 +106,9 @@ export default function Pets() {
   const [personalityDialog, setPersonalityDialog] = useState<Pet | null>(null);
   const [skinDialog, setSkinDialog] = useState<Pet | null>(null);
   const [isSettingSkin, setIsSettingSkin] = useState(false);
+  const [renameDialog, setRenameDialog] = useState<Pet | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [isRenaming, setIsRenaming] = useState(false);
   const [mercenaryDialog, setMercenaryDialog] = useState<Pet | null>(null);
   const [mercenaryDuration, setMercenaryDuration] = useState(1);
   const [isDeployingMercenary, setIsDeployingMercenary] = useState(false);
@@ -494,6 +498,46 @@ export default function Pets() {
     }
   };
 
+  const openRenameDialog = (pet: Pet) => {
+    setRenameDialog(pet);
+    setRenameName(pet.name);
+  };
+
+  const handleRenamePet = async () => {
+    if (!account || !renameDialog) return;
+    const newName = renameName.trim();
+    if (newName.length < 2) {
+      toast({
+        title: "Name too short",
+        description: "A pet name needs at least 2 characters.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setIsRenaming(true);
+    try {
+      const res = await apiRequest("PATCH", `/api/pets/${renameDialog.id}/name`, {
+        accountId: account.id,
+        name: newName,
+      });
+      const data = await res.json();
+      await refetchPets();
+      const accountRes = await apiRequest("GET", `/api/accounts/${account.id}`);
+      setAccount(await accountRes.json());
+      toast({ title: "Pet renamed!", description: data.message });
+      setRenameDialog(null);
+    } catch (error: any) {
+      let description = "Could not rename pet.";
+      const raw = String(error?.message ?? "");
+      try {
+        description = JSON.parse(raw.slice(raw.indexOf("{"))).error ?? description;
+      } catch {}
+      toast({ title: "Rename failed", description, variant: "destructive" });
+    } finally {
+      setIsRenaming(false);
+    }
+  };
+
   const handleDeployMercenary = async () => {
     if (!mercenaryDialog || !account) return;
     setIsDeployingMercenary(true);
@@ -716,6 +760,15 @@ export default function Pets() {
                   title="Change Skin"
                 >
                   <Palette className="w-3 h-3" />
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => openRenameDialog(pet)}
+                  title={`Rename (${PET_RENAME_COST.toLocaleString()} gold)`}
+                  data-testid={`button-rename-${pet.id}`}
+                >
+                  <Pencil className="w-3 h-3" />
                 </Button>
                 {tier === "mythic" && (
                   <Button
@@ -1335,6 +1388,53 @@ export default function Pets() {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setSkinDialog(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!renameDialog} onOpenChange={(open) => { if (!open) setRenameDialog(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="font-serif flex items-center gap-2">
+              <Pencil className="w-5 h-5" />
+              Rename {renameDialog?.name}
+            </DialogTitle>
+            <DialogDescription>
+              A name-scribe will rename your pet for {PET_RENAME_COST.toLocaleString()} gold.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="flex items-center justify-between p-3 rounded-md bg-yellow-500/10 border border-yellow-500/20">
+              <span className="text-sm font-medium flex items-center gap-2">
+                <Coins className="w-4 h-4 text-yellow-500" />
+                Your Gold
+              </span>
+              <span className={`font-mono font-bold ${(account?.gold || 0) >= PET_RENAME_COST ? "text-green-500" : "text-red-500"}`}>
+                {(account?.gold || 0).toLocaleString()}
+              </span>
+            </div>
+            <Input
+              value={renameName}
+              onChange={(e) => setRenameName(e.target.value)}
+              maxLength={20}
+              placeholder="New pet name"
+              data-testid="input-pet-name"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameDialog(null)}>Cancel</Button>
+            <Button
+              onClick={handleRenamePet}
+              disabled={
+                isRenaming ||
+                renameName.trim().length < 2 ||
+                renameName.trim() === renameDialog?.name ||
+                (account?.gold || 0) < PET_RENAME_COST
+              }
+              data-testid="button-confirm-rename"
+            >
+              {isRenaming ? "Renaming..." : `Rename (${PET_RENAME_COST.toLocaleString()}g)`}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -189,6 +189,20 @@ function hashName(name: string): number {
   return h;
 }
 
+// Rivals keep their own hours instead of sitting in the game around the clock.
+// Each handle has a fixed slot in an hourly cycle and stays online for most of
+// it, so the roster always has some rivals around and some away.
+const NPC_PRESENCE_CYCLE_MS = 60 * 60 * 1000;
+
+/** Whether a rival is currently online. Real players are never passed here. */
+export function isNpcOnline(username: string, now: number = Date.now()): boolean {
+  const hash = hashName(username);
+  // Between 55% and 85% of the cycle online, staggered per handle.
+  const onlineShare = 0.55 + (hash % 31) / 100;
+  const phase = ((now + (hash % NPC_PRESENCE_CYCLE_MS)) % NPC_PRESENCE_CYCLE_MS) / NPC_PRESENCE_CYCLE_MS;
+  return phase < onlineShare;
+}
+
 /** Stable style, title, taunt and win bonus for a rival (real players get "balanced"). */
 export function getNpcProfile(username: string): {
   isNpc: boolean;

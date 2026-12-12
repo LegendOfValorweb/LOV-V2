@@ -352,7 +352,12 @@ export default function GuildPage() {
       }
     },
     onError: (error: any) => {
-      toast({ title: "Error", description: error.message || "Failed to send invite", variant: "destructive" });
+      let description = error.message || "Failed to send invite";
+      const raw = String(error?.message ?? "");
+      try {
+        description = JSON.parse(raw.slice(raw.indexOf("{"))).error ?? description;
+      } catch {}
+      toast({ title: "Error", description, variant: "destructive" });
     },
   });
 
@@ -1136,9 +1141,10 @@ export default function GuildPage() {
                                     invitePlayerMutation.mutate(player.id);
                                     setInviteDialogOpen(false);
                                   }}
+                                  disabled={player.isNpc && !player.isOnline}
                                   data-testid={`button-invite-${player.id}`}
                                 >
-                                  Invite
+                                  {player.isNpc && !player.isOnline ? "Offline" : "Invite"}
                                 </Button>
                               </div>
                             ))

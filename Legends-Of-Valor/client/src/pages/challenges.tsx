@@ -163,10 +163,15 @@ export default function Challenges() {
 
       queryClient.invalidateQueries({ queryKey: ["/api/challenges", account.id] });
       setChallengeDialogOpen(false);
-    } catch (error) {
+    } catch (error: any) {
+      let description = "Could not send the challenge.";
+      const raw = String(error?.message ?? "");
+      try {
+        description = JSON.parse(raw.slice(raw.indexOf("{"))).error ?? description;
+      } catch {}
       toast({
         title: "Challenge failed",
-        description: "Could not send the challenge.",
+        description,
         variant: "destructive",
       });
     }
@@ -389,6 +394,10 @@ export default function Challenges() {
                             <User className="w-5 h-5 text-muted-foreground" />
                             <div>
                               <div className="flex items-center gap-2">
+                                <span
+                                  className={`w-2 h-2 rounded-full ${player.isOnline ? "bg-green-500" : "bg-muted-foreground/40"}`}
+                                  title={player.isOnline ? "Online" : "Offline"}
+                                />
                                 <p className="font-medium">{player.username}</p>
                                 {player.isNpc && player.npcTitle && (
                                   <Badge variant="outline" className="text-[10px] border-rose-400/50 text-rose-300">
@@ -407,10 +416,11 @@ export default function Challenges() {
                           <Button
                             size="sm"
                             onClick={() => handleChallenge(player.id)}
+                            disabled={player.isNpc && !player.isOnline}
                             data-testid={`button-challenge-${player.id}`}
                           >
                             <Swords className="w-4 h-4 mr-1" />
-                            Challenge
+                            {player.isNpc && !player.isOnline ? "Offline" : "Challenge"}
                           </Button>
                         </div>
                       ))

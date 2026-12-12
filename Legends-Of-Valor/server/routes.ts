@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -2676,8 +2676,15 @@ export async function registerRoutes(
       }
 
       // Check NPC challenge rate limit
-      const { isNPCAccount } = await import("./npc-accounts");
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
       const isNPC = isNPCAccount(challenged.username);
+
+      // Rivals log off like anyone else, and an away rival never sees the offer.
+      if (isNPC && !isNpcOnline(challenged.username)) {
+        return res.status(409).json({
+          error: `${challenged.username} is offline right now. Catch them when they are back online.`,
+        });
+      }
       
       if (isNPC) {
         const { allowed } = canChallengeNpc(challengerId, challengedId);
@@ -4092,6 +4099,48 @@ export async function registerRoutes(
       res.json({ pet: updatedPet, message: `Skin changed to ${skinData.name}!` });
     } catch (error) {
       res.status(500).json({ error: "Failed to set skin" });
+    }
+  });
+
+  // A pet keeps its name for life unless its owner pays the name-scribe.
+  app.patch("/api/pets/:id/name", async (req, res) => {
+    try {
+      const { accountId, name } = z.object({
+        accountId: z.string(),
+        name: z.string().trim().min(2).max(20),
+      }).parse(req.body);
+
+      const pet = await storage.getPet(req.params.id);
+      if (!pet) {
+        return res.status(404).json({ error: "Pet not found" });
+      }
+      if (pet.accountId !== accountId) {
+        return res.status(403).json({ error: "This is not your pet" });
+      }
+      if (name === pet.name) {
+        return res.status(400).json({ error: "That is already your pet's name" });
+      }
+
+      const account = await storage.getAccount(accountId);
+      if (!account) {
+        return res.status(404).json({ error: "Account not found" });
+      }
+      if (account.gold < PET_RENAME_COST) {
+        return res.status(400).json({
+          error: `Renaming a pet costs ${PET_RENAME_COST.toLocaleString()} gold`,
+        });
+      }
+
+      await storage.updateAccount(accountId, { gold: account.gold - PET_RENAME_COST });
+      await storage.updatePet(pet.id, { name });
+      const updatedPet = await storage.getPet(pet.id);
+
+      res.json({ pet: updatedPet, goldSpent: PET_RENAME_COST, message: `Your pet is now called ${name}!` });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Pet names must be 2-20 characters" });
+      }
+      res.status(500).json({ error: "Failed to rename pet" });
     }
   });
 
@@ -5791,10 +5840,13 @@ export async function registerRoutes(
 
       const members = await storage.getGuildMembers(guild.id);
       const allAccounts = await storage.getAllAccounts();
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
       
       const membersWithInfo = members.map(m => {
         const account = allAccounts.find(a => a.id === m.accountId);
-        const isOnline = activeSessions.has(m.accountId);
+        const isOnline = account && isNPCAccount(account.username)
+          ? isNpcOnline(account.username)
+          : activeSessions.has(m.accountId);
         return {
           ...m,
           username: account?.username,
@@ -5826,10 +5878,13 @@ export async function registerRoutes(
 
       const members = await storage.getGuildMembers(guild.id);
       const allAccounts = await storage.getAllAccounts();
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
       
       const membersWithInfo = members.map(m => {
         const account = allAccounts.find(a => a.id === m.accountId);
-        const isOnline = activeSessions.has(m.accountId);
+        const isOnline = account && isNPCAccount(account.username)
+          ? isNpcOnline(account.username)
+          : activeSessions.has(m.accountId);
         return {
           ...m,
           username: account?.username,
@@ -5876,8 +5931,15 @@ export async function registerRoutes(
       if (!invitee) {
         return res.status(404).json({ error: "Player not found" });
       }
-      const { isNPCAccount } = await import("./npc-accounts");
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
       const inviteeIsNPC = isNPCAccount(invitee.username);
+
+      // A rival that is not online cannot answer an invite.
+      if (inviteeIsNPC && !isNpcOnline(invitee.username)) {
+        return res.status(409).json({
+          error: `${invitee.username} is offline right now. Try again when they are back online.`,
+        });
+      }
 
       // Real players who already have a guild cannot be poached. A rival in a
       // rival guild can be, and decides for itself whether to leave.
@@ -6335,7 +6397,7 @@ export async function registerRoutes(
   app.get("/api/players", authMiddleware, async (_req: AuthRequest, res) => {
     try {
       const allAccounts = await storage.getAllAccounts();
-      const { getNpcProfile } = await import("./npc-accounts");
+      const { getNpcProfile, isNpcOnline } = await import("./npc-accounts");
       const players = allAccounts
         .filter(a => a.role === "player")
         .map(a => {
@@ -6349,7 +6411,7 @@ export async function registerRoutes(
             losses: a.losses,
             pvpWins: a.pvpWins,
             pvpLosses: a.pvpLosses,
-            isOnline: activeSessions.has(a.id),
+            isOnline: profile.isNpc ? isNpcOnline(a.username) : activeSessions.has(a.id),
             // Rivals carry a challenge style so the roster reads like real players.
             isNpc: profile.isNpc,
             npcStyle: profile.isNpc ? profile.style : null,
@@ -6368,7 +6430,7 @@ export async function registerRoutes(
     try {
       const allAccounts = await storage.getAllAccounts();
       const players = allAccounts.filter(a => a.role === "player");
-      const { isNPCAccount } = await import("./npc-accounts");
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
       const guilds = await storage.getAllGuilds();
       const accountsById = new Map(allAccounts.map(a => [a.id, a]));
       // Guilds run by a rival are fair game to recruit from; a guild a player
@@ -6401,7 +6463,7 @@ export async function registerRoutes(
           id: player.id,
           username: player.username,
           rank: player.rank,
-          isOnline: activeSessions.has(player.id),
+          isOnline: isNpc ? isNpcOnline(player.username) : activeSessions.has(player.id),
           isNpc,
         });
       }
