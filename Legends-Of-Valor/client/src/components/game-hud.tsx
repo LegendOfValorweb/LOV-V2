@@ -488,6 +488,12 @@ export function GameHUD() {
             <button className="hud-menu-item" onClick={() => navigateTo("/inbox")}>
               <span>✉</span><span>Inbox{unreadInbox > 0 ? ` (${unreadInbox})` : ""}</span>
             </button>
+            <button className="hud-menu-item" onClick={() => navigateTo("/inventory")}>
+              <span>🎒</span><span>Inventory</span>
+            </button>
+            <button className="hud-menu-item" onClick={() => navigateTo("/skills")}>
+              <span>📖</span><span>Skills</span>
+            </button>
             <button className="hud-menu-item" onClick={() => navigateTo("/base")}>
               <span>🏰</span><span>Base</span>
             </button>
@@ -646,12 +652,7 @@ export function GameHUD() {
       )}
 
       {questTrackerOpen && (
-        <div style={{
-          position: "fixed", left: 56, top: "50%", transform: "translateY(-50%)",
-          background: "hsl(240 15% 10%)", border: "1px solid hsl(45 40% 30% / 0.7)",
-          borderRadius: 8, padding: "12px 14px", minWidth: 220, maxWidth: 280, zIndex: 200,
-          boxShadow: "0 4px 20px rgba(0,0,0,0.6)",
-        }}>
+        <div className="hud-quest-tracker">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
             <div style={{ fontFamily: "var(--font-serif)", fontSize: "0.85rem", color: "hsl(45 80% 65%)", fontWeight: 700 }}>
               📜 Active Quests

@@ -2621,7 +2621,7 @@ export default function Admin() {
                     Quick Start Quest Chain
                   </p>
                   <p className="text-sm text-muted-foreground">
-                    Publishes {QUICK_START_QUESTS.length} ready-made starter quests. Every player can accept their own copy — no custom quest authoring needed.
+                    Publishes {QUICK_START_QUESTS.length} ready-made quests — a full chain from a new hero's first tower win to the Mythic Immortal endgame. Every player can accept their own copy — no custom quest authoring needed.
                   </p>
                 </div>
                 <Button
