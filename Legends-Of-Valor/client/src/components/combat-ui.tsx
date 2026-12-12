@@ -132,6 +132,8 @@ export default function CombatUI({
 }: CombatUIProps) {
   const { toast } = useToast();
   const [selectedAction, setSelectedAction] = useState<string | null>(null);
+  // Players may step out of the arena while the rival hasn't answered yet.
+  const [minimized, setMinimized] = useState(false);
   const [floatingNumbers, setFloatingNumbers] = useState<FloatingNumber[]>([]);
   const [playerShake, setPlayerShake] = useState(false);
   const [enemyShake, setEnemyShake] = useState(false);
@@ -285,6 +287,16 @@ export default function CombatUI({
 
     prevStateRef.current = curr;
   }, [combatState, currentPlayerId, spawnFloatingNumber, triggerHitSpark]);
+
+  // The next resolved move brings the fight back into view on its own.
+  const lastRoundRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!combatState) return;
+    if (lastRoundRef.current !== null && combatState.round !== lastRoundRef.current) {
+      setMinimized(false);
+    }
+    lastRoundRef.current = combatState.round;
+  }, [combatState]);
 
   const handleAction = (action: string) => {
     setSelectedAction(action);
@@ -461,6 +473,25 @@ export default function CombatUI({
     );
   }
 
+  if (minimized) {
+    return (
+      <div className="combat-minimized-card">
+        <div className="combat-minimized-head">
+          <span className="combat-minimized-title">⚔ vs {opponentState.name}</span>
+          <span className="combat-minimized-round">Round {combatState.round}</span>
+        </div>
+        <p className="combat-minimized-status">
+          {waitingForOpponent
+            ? `Waiting for ${opponentState.name} to move — the fight resumes when they do.`
+            : "Your move is waiting for you."}
+        </p>
+        <button className="combat-rejoin-btn" onClick={() => setMinimized(false)}>
+          Rejoin Battle
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className={`combat-scene ${screenShake ? "combat-screen-shake" : ""}`}>
       {critFlash && <div className="combat-crit-flash" />}
@@ -473,6 +504,14 @@ export default function CombatUI({
 
       <div className="combat-backdrop combat-backdrop-arena" />
       <div className="combat-backdrop-vignette" />
+
+      <button
+        className="combat-leave-btn"
+        onClick={() => setMinimized(true)}
+        title="Leave the arena — you can rejoin any time"
+      >
+        ✕ Leave
+      </button>
 
       <div className="combat-round-banner">
         <span className="combat-round-label">Round {combatState.round}</span>
@@ -638,6 +677,9 @@ export default function CombatUI({
           <div className="combat-waiting-panel">
             <div className="combat-waiting-spinner" />
             <span>Waiting for opponent...</span>
+            <button className="combat-leave-inline" onClick={() => setMinimized(true)}>
+              Leave &amp; rejoin
+            </button>
           </div>
         ) : hasSubmittedAction ? (
           <div className="combat-submitted-panel">
