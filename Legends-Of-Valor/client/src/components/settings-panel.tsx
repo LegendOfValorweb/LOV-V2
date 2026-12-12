@@ -78,7 +78,6 @@ const GUIDE_SECTIONS: GuideSectionData[] = [
         <p className="font-semibold text-amber-300 mt-2">Player Challenges (Bounties)</p>
         <ul className="list-disc list-inside space-y-1 text-gray-300">
           <li>Go to <strong>Challenges</strong> to issue or accept PvP duels</li>
-          <li>You may challenge NPC players up to 2 times per day each</li>
           <li>Challenge outcomes affect your Win/Loss record</li>
         </ul>
         <p className="font-semibold text-amber-300 mt-2">Combat Stats</p>

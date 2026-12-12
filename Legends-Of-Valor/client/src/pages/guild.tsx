@@ -626,12 +626,18 @@ export default function GuildPage() {
       });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (battle: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/guilds", guild?.id, "battles"] });
       setBattleDialogOpen(false);
       setSelectedOpponentGuild("");
       setSelectedFighters([]);
-      toast({ title: "Challenge sent!", description: "Waiting for the opposing guild to respond." });
+      if (battle?.status === "in_progress") {
+        toast({ title: "Battle started!", description: "The opposing guild accepted your challenge." });
+      } else if (battle?.status === "declined") {
+        toast({ title: "Challenge declined", description: "The opposing guild turned down your challenge.", variant: "destructive" });
+      } else {
+        toast({ title: "Challenge sent!", description: "Waiting for the opposing guild to respond." });
+      }
     },
     onError: (error: any) => {
       toast({ title: "Error", description: error.message || "Failed to send challenge", variant: "destructive" });

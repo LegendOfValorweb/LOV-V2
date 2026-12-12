@@ -2690,7 +2690,7 @@ export async function registerRoutes(
         const { allowed } = canChallengeNpc(challengerId, challengedId);
         if (!allowed) {
           return res.status(429).json({ 
-            error: `You can only challenge this NPC ${NPC_CHALLENGE_LIMIT} times per day. Try again tomorrow!` 
+            error: `${challenged.username} isn't taking any more fights from you today. Try again tomorrow.` 
           });
         }
         recordNpcChallenge(challengerId, challengedId);
@@ -2708,27 +2708,10 @@ export async function registerRoutes(
         message: `${challenger.username} has challenged you!`,
       });
       
-      // A rival answers for itself: it takes a duel worth taking and turns down
-      // the rest instead of accepting everything on the spot.
-      let npcResponse: { status: "accepted" | "declined"; npcName: string; line: string } | null = null;
-      if (isNPC) {
-        const { npcAnswerChallenge } = await import("./npc-decisions");
-        npcResponse = await npcAnswerChallenge(challenge.id);
-        if (npcResponse) {
-          broadcastToPlayer(
-            challengerId,
-            npcResponse.status === "accepted" ? "challengeAccepted" : "challengeDeclined",
-            {
-              challengeId: challenge.id,
-              opponentName: npcResponse.npcName,
-              message: `${npcResponse.npcName}: "${npcResponse.line}"`,
-            },
-          );
-        }
-      }
-
-      const resolved = npcResponse ? await storage.getChallenge(challenge.id) : challenge;
-      res.status(201).json({ ...(resolved ?? challenge), npcResponse });
+      // A rival answers a duel the same way a real player does: the offer sits
+      // in their inbox and they accept or decline it after taking a moment
+      // (see the rival challenge behaviour loop).
+      res.status(201).json(challenge);
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: "Invalid challenge data", details: error.errors });
@@ -6942,30 +6925,42 @@ export async function registerRoutes(
         metadata: { battleId: battle.id },
       });
 
-      // Rival guilds are run by NPCs, so they answer a challenge on the spot
-      // with their own fighters instead of leaving it pending forever.
+      // Rival guilds are run by NPCs, so their master weighs the challenge and
+      // answers for the guild: a fight it can take, or a decline like any
+      // other guild would send. The battle never starts by itself.
       const { isNPCAccount } = await import("./npc-accounts");
       const challengedMaster = await storage.getAccount(targetGuild.masterId);
       if (challengedMaster && isNPCAccount(challengedMaster.username)) {
         const npcFighters = targetMembers.slice(0, 4).map((member) => member.accountId);
-        if (npcFighters.length > 0) {
-          const started = await storage.updateGuildBattle(battle.id, {
-            status: "in_progress",
-            challengedFighters: npcFighters,
-            currentRound: 1,
+        const outmatched = (targetGuild.level ?? 1) + 5 < (guild.level ?? 1);
+        const busy = !outmatched && Math.random() < 0.25;
+
+        if (outmatched || busy || npcFighters.length === 0) {
+          const declined = await storage.updateGuildBattle(battle.id, { status: "declined" });
+          broadcastToPlayer(accountId, "guildBattleDeclined", {
+            battleId: battle.id,
+            guildName: targetGuild.name,
+            message: `${targetGuild.name} declined your guild battle challenge.`,
           });
-          broadcastToAdmins("guildBattleStarted", {
-            battle: started,
-            challengerGuildId: guild.id,
-            challengedGuildId: targetGuildId,
-          });
-          await storage.createActivityFeed({
-            type: "guild_battle_started",
-            message: `Guild battle started: ${guild.name} vs ${targetGuild.name}!`,
-            metadata: { battleId: battle.id },
-          });
-          return res.json(started ?? battle);
+          return res.json(declined ?? battle);
         }
+
+        const started = await storage.updateGuildBattle(battle.id, {
+          status: "in_progress",
+          challengedFighters: npcFighters,
+          currentRound: 1,
+        });
+        broadcastToAdmins("guildBattleStarted", {
+          battle: started,
+          challengerGuildId: guild.id,
+          challengedGuildId: targetGuildId,
+        });
+        await storage.createActivityFeed({
+          type: "guild_battle_started",
+          message: `Guild battle started: ${guild.name} vs ${targetGuild.name}!`,
+          metadata: { battleId: battle.id },
+        });
+        return res.json(started ?? battle);
       }
 
       res.json(battle);
@@ -9267,11 +9262,88 @@ export async function registerRoutes(
 
   // ==================== AI CHAT SYSTEM ====================
   const { chatWithGameAI, getPlayerStoryline, getPendingAdminRequests, resolveAdminRequest, generateWelcomeIntro, setGuidePersonality, getTutorialContent, getStoryAct } = await import("./game-ai");
-  const { initializeNPCAccounts, isNPCAccount, startNPCProgressionLoop } = await import("./npc-accounts");
+  const { initializeNPCAccounts, isNPCAccount, isNpcOnline, startNPCProgressionLoop } = await import("./npc-accounts");
   
   // Initialize NPC accounts on startup
   initializeNPCAccounts().catch(err => console.error("Failed to initialize NPCs:", err));
   startNPCProgressionLoop();
+
+  // Rivals duel through the same inbox as everyone else: a duel sent to a rival
+  // waits until they are around and then gets a real answer, and rivals send
+  // duels of their own to players who are online.
+  const NPC_CHALLENGE_REACTION_MS = 60 * 1000;
+  const NPC_CHALLENGE_GIVE_UP_MS = 30 * 60 * 1000;
+
+  const runNpcChallengeBehaviour = async () => {
+    const allAccounts = await storage.getAllAccounts();
+    const rivals = allAccounts.filter((account) => isNPCAccount(account.username));
+    const rivalIds = new Set(rivals.map((account) => account.id));
+    const now = Date.now();
+
+    for (const challenge of await storage.getPendingChallenges()) {
+      const age = now - new Date(challenge.createdAt).getTime();
+
+      // A duel aimed at a rival is answered once the rival is online and has
+      // had a moment to look at it.
+      if (rivalIds.has(challenge.challengedId)) {
+        const rival = allAccounts.find((account) => account.id === challenge.challengedId);
+        if (!rival || !isNpcOnline(rival.username) || age < NPC_CHALLENGE_REACTION_MS) continue;
+        const { npcAnswerChallenge } = await import("./npc-decisions");
+        const answer = await npcAnswerChallenge(challenge.id);
+        if (!answer) continue;
+        broadcastToPlayer(
+          challenge.challengerId,
+          answer.status === "accepted" ? "challengeAccepted" : "challengeDeclined",
+          {
+            challengeId: challenge.id,
+            opponentName: answer.npcName,
+            message: `${answer.npcName}: "${answer.line}"`,
+          },
+        );
+        continue;
+      }
+
+      // A duel a rival sent and nobody answered is withdrawn after a while.
+      if (rivalIds.has(challenge.challengerId) && age > NPC_CHALLENGE_GIVE_UP_MS) {
+        await storage.updateChallengeStatus(challenge.id, "cancelled");
+      }
+    }
+
+    // Now and then a rival picks a fight of its own with a player who is around.
+    if (Math.random() > 0.15) return;
+    const onlineRivals = rivals.filter((account) => isNpcOnline(account.username));
+    const targets = allAccounts.filter((account) =>
+      account.role === "player" &&
+      !rivalIds.has(account.id) &&
+      !account.isDead &&
+      !account.ghostState &&
+      !!account.lastActive &&
+      now - new Date(account.lastActive).getTime() < 15 * 60 * 1000,
+    );
+    if (onlineRivals.length === 0 || targets.length === 0) return;
+
+    const rival = onlineRivals[Math.floor(Math.random() * onlineRivals.length)];
+    const target = targets[Math.floor(Math.random() * targets.length)];
+    if (rival.id === target.id) return;
+
+    const existing = await storage.getChallengesForPlayer(target.id);
+    const alreadyDueling = existing.some((challenge) =>
+      challenge.status === "pending" &&
+      (challenge.challengerId === rival.id || challenge.challengedId === rival.id),
+    );
+    if (alreadyDueling) return;
+
+    const challenge = await storage.createChallenge({ challengerId: rival.id, challengedId: target.id });
+    broadcastToPlayer(target.id, "newChallenge", {
+      challenge,
+      challengerName: rival.username,
+      message: `${rival.username} has challenged you!`,
+    });
+  };
+
+  setInterval(() => {
+    runNpcChallengeBehaviour().catch((err) => console.error("[NPC] Challenge behaviour error:", err));
+  }, 60 * 1000);
 
   // Rival guilds play guild content (dungeons, quests, zone conquest) on their own.
   const { startNpcGuildActivityLoop } = await import("./npc-guilds");

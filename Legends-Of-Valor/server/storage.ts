@@ -40,6 +40,7 @@ export interface IStorage {
   createChallenge(challenge: InsertChallenge): Promise<Challenge>;
   getChallenge(id: string): Promise<Challenge | undefined>;
   getChallengesForPlayer(accountId: string): Promise<Challenge[]>;
+  getPendingChallenges(): Promise<Challenge[]>;
   getAcceptedChallenges(): Promise<Challenge[]>;
   updateChallengeStatus(id: string, status: ChallengeStatus, acceptedAt?: Date): Promise<Challenge | undefined>;
   setChallengeWinner(id: string, winnerId: string): Promise<Challenge | undefined>;
@@ -511,6 +512,10 @@ export class DatabaseStorage implements IStorage {
 
   async getAcceptedChallenges(): Promise<Challenge[]> {
     return db.select().from(challenges).where(eq(challenges.status, "accepted"));
+  }
+
+  async getPendingChallenges(): Promise<Challenge[]> {
+    return db.select().from(challenges).where(eq(challenges.status, "pending"));
   }
 
   async updateChallengeStatus(id: string, status: ChallengeStatus, acceptedAt?: Date): Promise<Challenge | undefined> {
