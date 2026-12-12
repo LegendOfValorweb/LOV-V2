@@ -5459,7 +5459,10 @@ export async function registerRoutes(
       res.json(quest);
     } catch (error) {
       console.error("[Quests] create error:", error);
-      res.status(500).json({ error: "Failed to create quest" });
+      res.status(500).json({
+        error: "Failed to create quest",
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 
@@ -5496,7 +5499,10 @@ export async function registerRoutes(
       res.json({ success: true, created, skipped });
     } catch (error) {
       console.error("[Quests] quick-start error:", error);
-      res.status(500).json({ error: "Failed to create quick-start quests" });
+      res.status(500).json({
+        error: "Failed to create quick-start quests",
+        detail: error instanceof Error ? error.message : String(error),
+      });
     }
   });
 

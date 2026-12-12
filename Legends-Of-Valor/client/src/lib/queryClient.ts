@@ -26,7 +26,10 @@ export function getAuthHeaders(): Record<string, string> {
 // drop back to the login screen, instead of leaving every action failing silently.
 function handleUnauthorized(status: number, body: string): void {
   if (status !== 401) return;
-  if (!/invalid token|session expired|no token provided/i.test(body)) return;
+  // "Account not found" means the token belongs to an account that no longer
+  // exists (deleted by an admin, or a wiped database). Without this the panel
+  // keeps sending a dead token and every action fails with 401.
+  if (!/invalid token|session expired|no token provided|account not found/i.test(body)) return;
   clearStoredToken();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("lov:unauthorized"));
