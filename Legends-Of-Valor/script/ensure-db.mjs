@@ -83,6 +83,15 @@ const SCHEMA_PATCHES = [
      created_at timestamp NOT NULL DEFAULT now()
    )`,
   `CREATE INDEX IF NOT EXISTS player_inbox_account_id_idx ON public.player_inbox (account_id)`,
+  // Claim ledger behind the starter reward, objective payouts and comeback bonus.
+  `CREATE TABLE IF NOT EXISTS public.player_claims (
+     id varchar PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+     account_id varchar NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
+     claim_key text NOT NULL,
+     gold bigint NOT NULL DEFAULT 0,
+     claimed_at timestamp NOT NULL DEFAULT now()
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS player_claims_account_key_idx ON public.player_claims (account_id, claim_key)`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk

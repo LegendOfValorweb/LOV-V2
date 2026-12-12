@@ -27,7 +27,7 @@ import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valor
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
 import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
-import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
+import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents, playerClaims, playerInbox, hasTrainedStats } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
 import { z } from "zod";
 import type { Account, Event, Challenge, PlayerRace, PlayerGender } from "@shared/schema";
@@ -765,6 +765,10 @@ export async function registerRoutes(
     }
   });
 
+  // Welcome-back purse for players who have been away for a few days.
+  const COMEBACK_DAYS = 3;
+  const COMEBACK_REWARD = { gold: 5000, trainingPoints: 50 };
+
   app.post("/api/accounts/login", async (req, res) => {
     try {
       const loginSchema = z.object({
@@ -800,6 +804,34 @@ export async function registerRoutes(
           });
         }
         
+        // Comeback bonus: welcome a player back after a few days away. One purse
+        // per return day, recorded in the claim ledger so a refresh cannot repeat it.
+        let comebackBonus: { gold: number; trainingPoints: number } | null = null;
+        if (existing.role === "player" && existing.lastActive) {
+          const daysAway = Math.floor((Date.now() - new Date(existing.lastActive).getTime()) / 86400000);
+          if (daysAway >= COMEBACK_DAYS) {
+            const claimKey = `comeback_${new Date().toISOString().slice(0, 10)}`;
+            const inserted = await db.insert(playerClaims)
+              .values({ accountId: existing.id, claimKey, gold: COMEBACK_REWARD.gold })
+              .onConflictDoNothing()
+              .returning({ id: playerClaims.id });
+            if (inserted.length > 0) {
+              comebackBonus = COMEBACK_REWARD;
+              await db.update(accounts).set({
+                gold: sql`${accounts.gold} + ${COMEBACK_REWARD.gold}`,
+                trainingPoints: sql`${accounts.trainingPoints} + ${COMEBACK_REWARD.trainingPoints}`,
+              }).where(eq(accounts.id, existing.id));
+              evictAccountCache(existing.id);
+              await db.insert(playerInbox).values({
+                accountId: existing.id,
+                title: `Welcome back, ${existing.username}!`,
+                body: `You were away for ${daysAway} days, so the realm kept a purse for you: ${COMEBACK_REWARD.gold.toLocaleString()} gold and ${COMEBACK_REWARD.trainingPoints} training points.`,
+                category: "event",
+              });
+            }
+          }
+        }
+
         const sessionId = Math.random().toString(36).substring(2);
         await db.update(accounts).set({ 
           currentSessionId: sessionId 
@@ -823,7 +855,7 @@ export async function registerRoutes(
         }
         
         const { password: _loginPw, ...safeLoginAccount } = loginAccount;
-        return res.json({ ...safeLoginAccount, token });
+        return res.json({ ...safeLoginAccount, token, comebackBonus });
       }
       
       if (activeSessions.size >= MAX_PLAYERS) {
@@ -3109,16 +3141,13 @@ export async function registerRoutes(
             round:                 combatState.round || 1,
           };
 
-          // Look up behavior from NPC name map, fall back to stat-based heuristic
-          let behavior: AIBehaviorType =
-            NPC_BEHAVIOR_MAP[opponentAccount.username] ?? "aggressive";
-
-          // Stat-based fallback for unknown NPCs
-          if (!NPC_BEHAVIOR_MAP[opponentAccount.username]) {
-            const top = Math.max(npcStats.Str, npcStats.Def, npcStats.Int, npcStats.Luck);
-            if (npcStats.Def === top && npcStats.Def > npcStats.Str) behavior = "defensive";
-            else if (npcStats.Int === top || npcStats.Luck === top)  behavior = "trickster";
-          }
+          // Every rival fights to a stable style: the founding four from
+          // NPC_BEHAVIOR_MAP, everyone else from their personality profile.
+          const { getNpcProfile } = await import("./npc-accounts");
+          const npcStyle = getNpcProfile(opponentAccount.username).style;
+          const behavior: AIBehaviorType =
+            NPC_BEHAVIOR_MAP[opponentAccount.username]
+            ?? (npcStyle === "balanced" ? "aggressive" : npcStyle);
 
           const npcAction = selectPvPNPCAction(aiCtx, behavior);
 
@@ -3455,6 +3484,23 @@ export async function registerRoutes(
             await checkAndAutoRankUp(winner.id, newWins, winner.npcFloor || 1);
           }
 
+          // Beating a rival pays a purse, boosted by their challenge style, so
+          // the NPC roster is worth fighting instead of only costing time.
+          let npcPurse: { gold: number; trainingPoints: number } | null = null;
+          if (winner && loser && isNPCAccount(loser.username)) {
+            const { getNpcProfile } = await import("./npc-accounts");
+            const profile = getNpcProfile(loser.username);
+            npcPurse = {
+              gold: Math.round((250 + (winner.npcFloor || 1) * 50) * profile.goldMultiplier),
+              trainingPoints: 5,
+            };
+            await db.update(accounts).set({
+              gold: sql`${accounts.gold} + ${npcPurse.gold}`,
+              trainingPoints: sql`${accounts.trainingPoints} + ${npcPurse.trainingPoints}`,
+            }).where(eq(accounts.id, winner.id));
+            evictAccountCache(winner.id);
+          }
+
           let goldDropped = 0;
           let durabilityLost = 0;
           let deathMessage = "";
@@ -3521,7 +3567,7 @@ export async function registerRoutes(
             isDead: true,
           });
           
-          res.json({ combatState, finished: true, winnerId, goldDropped });
+          res.json({ combatState, finished: true, winnerId, goldDropped, npcPurse });
           return;
         }
         
@@ -4708,6 +4754,71 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Daily login error:", error);
       res.status(500).json({ error: "Failed to claim daily login reward" });
+    }
+  });
+
+  // ==================== ONBOARDING: FIRST STEPS ====================
+  // The checklist itself lives in the UI; this endpoint re-checks every step
+  // against the account so the completion bonus can only be claimed once.
+  const FIRST_STEPS_TROPHY = "first_steps_complete";
+  const FIRST_STEPS_REWARD = { gold: 2500, rubies: 50, trainingPoints: 0 };
+
+  app.get("/api/accounts/:id/first-steps", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (req.user?.id !== req.params.id) return res.status(403).json({ error: "Forbidden" });
+      const account = await storage.getAccount(req.params.id);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const member = await storage.getGuildMember(account.id);
+      const equipped = (account.equipped as any) || {};
+      const steps = [
+        { id: "equip_gear", done: !!(equipped.weapon || equipped.armor) },
+        { id: "train_stat", done: hasTrainedStats(account.stats as any, account.race) },
+        { id: "first_battle", done: (account.wins || 0) > 0 },
+        { id: "join_guild", done: !!member },
+      ];
+      const claimed = ((account.trophies as string[] | null) || []).includes(FIRST_STEPS_TROPHY);
+      res.json({ steps, allDone: steps.every(s => s.done), claimed, reward: FIRST_STEPS_REWARD });
+    } catch (error) {
+      console.error("First steps error:", error);
+      res.status(500).json({ error: "Failed to load first steps" });
+    }
+  });
+
+  app.post("/api/accounts/:id/first-steps/claim", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      if (req.user?.id !== req.params.id) return res.status(403).json({ error: "Forbidden" });
+      const account = await storage.getAccount(req.params.id);
+      if (!account || account.role !== "player") return res.status(404).json({ error: "Not found" });
+
+      const trophies = (account.trophies as string[] | null) || [];
+      if (trophies.includes(FIRST_STEPS_TROPHY)) {
+        return res.status(409).json({ error: "Starter reward already claimed" });
+      }
+
+      const member = await storage.getGuildMember(account.id);
+      const equipped = (account.equipped as any) || {};
+      const unfinished = [
+        !(equipped.weapon || equipped.armor) && "equip_gear",
+        !hasTrainedStats(account.stats as any, account.race) && "train_stat",
+        !((account.wins || 0) > 0) && "first_battle",
+        !member && "join_guild",
+      ].filter(Boolean);
+      if (unfinished.length > 0) {
+        return res.status(400).json({ error: "Finish every First Step first", unfinished });
+      }
+
+      await db.update(accounts).set({
+        gold: sql`${accounts.gold} + ${FIRST_STEPS_REWARD.gold}`,
+        rubies: sql`${accounts.rubies} + ${FIRST_STEPS_REWARD.rubies}`,
+        trophies: sql`array_append(${accounts.trophies}, ${FIRST_STEPS_TROPHY})`,
+      } as any).where(eq(accounts.id, account.id));
+      evictAccountCache(account.id);
+
+      res.json({ success: true, rewards: FIRST_STEPS_REWARD });
+    } catch (error) {
+      console.error("First steps claim error:", error);
+      res.status(500).json({ error: "Failed to claim starter reward" });
     }
   });
 
@@ -6185,17 +6296,28 @@ export async function registerRoutes(
   app.get("/api/players", authMiddleware, async (_req: AuthRequest, res) => {
     try {
       const allAccounts = await storage.getAllAccounts();
+      const { getNpcProfile } = await import("./npc-accounts");
       const players = allAccounts
         .filter(a => a.role === "player")
-        .map(a => ({
-          id: a.id,
-          username: a.username,
-          rank: a.rank,
-          race: a.race,
-          wins: a.wins,
-          losses: a.losses,
-          isOnline: activeSessions.has(a.id),
-        }));
+        .map(a => {
+          const profile = getNpcProfile(a.username);
+          return {
+            id: a.id,
+            username: a.username,
+            rank: a.rank,
+            race: a.race,
+            wins: a.wins,
+            losses: a.losses,
+            pvpWins: a.pvpWins,
+            pvpLosses: a.pvpLosses,
+            isOnline: activeSessions.has(a.id),
+            // Rivals carry a challenge style so the roster reads like real players.
+            isNpc: profile.isNpc,
+            npcStyle: profile.isNpc ? profile.style : null,
+            npcTitle: profile.isNpc ? profile.title : null,
+            npcTaunt: profile.isNpc ? profile.taunt : null,
+          };
+        });
       res.json(players);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch players" });
