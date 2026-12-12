@@ -699,8 +699,8 @@ function BuildingPortrait({ building, level, maxLevel, unlocked, onClick }: {
           </div>
         )}
       </div>
-      <span style={{
-        fontSize: "9px", color: unlocked ? "#e5e7eb" : "rgba(255,255,255,0.28)",
+      <span className="base-building-label" style={{
+        color: unlocked ? "#e5e7eb" : "rgba(255,255,255,0.28)",
         textShadow: "0 1px 3px rgba(0,0,0,0.95)", textAlign: "center", lineHeight: 1.2,
         display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", width: "100%",
       }}>
@@ -1198,9 +1198,9 @@ export default function Base() {
       ambientClass="zone-ambient-shop"
       overlayOpacity={0.35}
     >
-      <div className="game-page">
+      <div className="game-page base-page">
         {/* HUD bar */}
-        <div className="flex-shrink-0 flex items-center justify-between px-3 py-2 bg-black/60 backdrop-blur-sm border-b border-white/10">
+        <div className="base-topbar flex-shrink-0 flex items-center justify-between px-3 py-2 bg-black/60 backdrop-blur-sm border-b border-white/10">
           <div className="flex items-center gap-2">
             <Castle className="w-4 h-4 text-yellow-400" />
             <span className="text-sm font-bold text-white">{currentTierData?.name || "Base"}</span>
@@ -1213,14 +1213,14 @@ export default function Base() {
               🐴 Mounts
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="hidden sm:flex items-center gap-1.5">
             <Coins className="w-3.5 h-3.5 text-yellow-400" />
             <span className="text-xs text-yellow-300 font-semibold">{(account?.gold || 0).toLocaleString()}</span>
           </div>
         </div>
 
         {/* Resource bar */}
-        <div className="flex-shrink-0 flex items-center gap-3 overflow-x-auto px-3 py-1.5 bg-black/40 border-b border-white/10 text-[11px]">
+        <div className="base-resource-bar flex-shrink-0 flex items-center gap-3 overflow-x-auto px-3 py-1.5 bg-black/40 border-b border-white/10 text-[11px]">
           <span className="flex items-center gap-1 shrink-0" title="Gold">
             <Coins className="w-3.5 h-3.5 text-yellow-400" />
             <span className="text-yellow-300 font-semibold">{(account?.gold || 0).toLocaleString()}</span>
@@ -1278,8 +1278,8 @@ export default function Base() {
           <div className="absolute inset-0 bg-black/55" />
 
           {/* Building portrait grid */}
-          <div className="absolute inset-0 overflow-y-auto p-2 pt-3 pb-14">
-            <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5">
+          <div className="base-building-scroll absolute inset-0 overflow-y-auto p-2 pt-3 pb-14">
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-1.5">
               {ALL_BUILDINGS.map((building) => {
                 const unlocked = isBuildingUnlocked(building);
                 const level = getRoomLevel(building.id);
@@ -1299,7 +1299,7 @@ export default function Base() {
           </div>
 
           {/* Realm shortcuts */}
-          <div className="absolute bottom-0 inset-x-0 flex gap-1.5 overflow-x-auto px-2 py-2 bg-black/70 backdrop-blur-sm border-t border-white/10">
+          <div className="base-realm-shortcuts absolute bottom-0 inset-x-0 flex gap-1.5 overflow-x-auto px-2 py-2 bg-black/70 backdrop-blur-sm border-t border-white/10">
             {[
               { label: "Shop", icon: "🛒", route: "/shop" },
               { label: "Barracks", icon: "⚔", route: "/barracks" },
