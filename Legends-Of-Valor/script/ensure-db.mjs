@@ -92,6 +92,11 @@ const SCHEMA_PATCHES = [
      claimed_at timestamp NOT NULL DEFAULT now()
    )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS player_claims_account_key_idx ON public.player_claims (account_id, claim_key)`,
+  // Added with the curated quick-start quest chain. A database created before
+  // it exists never gets the column from migrations/, and then the admin quest
+  // list query fails and quick-start creation errors — which also makes a newly
+  // created custom quest invisible, because the list cannot load.
+  `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS is_quick_start boolean NOT NULL DEFAULT false`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk
