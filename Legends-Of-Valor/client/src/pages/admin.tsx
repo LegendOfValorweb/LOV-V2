@@ -36,7 +36,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Star, ChevronRight, Eye, X, CloudSun } from "lucide-react";
+import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Star, ChevronRight, Eye, X, CloudSun, Snowflake } from "lucide-react";
 import { ALL_SKILLS, getSkillById, type SkillDefinition } from "@shared/skills-data";
 import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
 import type { SkillAuction } from "@shared/schema";
@@ -804,7 +804,7 @@ export default function Admin() {
   const [grantValorLoading, setGrantValorLoading] = useState(false);
 
   const [broadcastMessage, setBroadcastMessage] = useState("");
-  const [broadcastType, setBroadcastType] = useState<"announcement" | "maintenance" | "event">("announcement");
+  const [broadcastType, setBroadcastType] = useState<"announcement" | "maintenance" | "event" | "update">("announcement");
   const [hellZoneDuration, setHellZoneDuration] = useState(30);
   const [weatherControlZone, setWeatherControlZone] = useState("all");
   const [weatherControlType, setWeatherControlType] = useState("clear");
@@ -887,10 +887,22 @@ export default function Admin() {
       return res.json();
     },
     onSuccess: (data: any) => {
-      toast({ title: "Broadcast sent", description: `Delivered to ${data.recipientCount} online players` });
+      toast({ title: "Broadcast sent", description: `Delivered to ${data.recipientCount} online players · ${data.inboxDelivered ?? 0} player inboxes` });
       setBroadcastMessage("");
     },
     onError: () => toast({ title: "Error", description: "Failed to send broadcast", variant: "destructive" }),
+  });
+
+  const resetRanksPvpMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/reset-ranks-pvp", { adminId: account?.id });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      toast({ title: "Ranks reset", description: `${data.playersReset} players set back to Novice with cleared PvP records.` });
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts"] });
+    },
+    onError: () => toast({ title: "Error", description: "Failed to reset ranks and PvP", variant: "destructive" }),
   });
 
   const spawnWorldBossMutation = useMutation({
@@ -927,6 +939,32 @@ export default function Admin() {
     },
     onSuccess: () => toast({ title: "Hell Zone ended" }),
     onError: () => toast({ title: "Error", description: "Failed to end Hell Zone", variant: "destructive" }),
+  });
+
+  const { data: christmasStatus } = useQuery<any>({
+    queryKey: ["/api/christmas/status"],
+    queryFn: async () => {
+      const res = await fetch("/api/christmas/status");
+      if (!res.ok) throw new Error("Failed to fetch Winter Festival status");
+      return res.json();
+    },
+    refetchInterval: 30000,
+  });
+
+  const christmasToggleMutation = useMutation({
+    mutationFn: async (action: "start" | "end") => {
+      const res = await apiRequest("POST", `/api/admin/christmas/${action}`, { adminId: account?.id });
+      return res.json();
+    },
+    onSuccess: (_data, action) => {
+      toast({
+        title: action === "start" ? "Winter Festival turned on" : "Winter Festival turned off",
+        description: action === "start" ? "Players can now join the Christmas event" : "The event is closed for players",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/christmas/status"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/game-theme"] });
+    },
+    onError: () => toast({ title: "Error", description: "Failed to update the Winter Festival", variant: "destructive" }),
   });
 
   const setWeatherMutation = useMutation({
@@ -1994,6 +2032,54 @@ export default function Admin() {
                 Create Event
               </Button>
             </div>
+
+            <Card className="border-cyan-500/30 mb-6" data-testid="card-christmas-toggle">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-cyan-300">
+                  <Snowflake className="w-5 h-5" />
+                  Winter Festival (Christmas)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className={`p-3 rounded border text-sm ${christmasStatus?.active ? "bg-cyan-950/30 border-cyan-500/30 text-cyan-200" : "bg-muted/30 border-border text-muted-foreground"}`}>
+                  <div className="font-semibold mb-1">
+                    {christmasStatus?.active ? "🎄 Event is ON" : "Event is OFF"}
+                  </div>
+                  {christmasStatus?.active && (
+                    <div className="text-xs space-y-0.5">
+                      <div>Ends: {new Date(christmasStatus.endsAt).toLocaleString()}</div>
+                      <div>
+                        Krampus Lv {christmasStatus.boss?.level ?? 1} —{" "}
+                        {Number(christmasStatus.boss?.hp ?? 0).toLocaleString()} / {Number(christmasStatus.boss?.maxHp ?? 0).toLocaleString()} HP
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    className="flex-1 bg-cyan-600 hover:bg-cyan-700"
+                    onClick={() => christmasToggleMutation.mutate("start")}
+                    disabled={christmasToggleMutation.isPending || !!christmasStatus?.active}
+                    data-testid="button-christmas-start"
+                  >
+                    <Play className="w-4 h-4 mr-2" />
+                    Turn On
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => christmasToggleMutation.mutate("end")}
+                    disabled={christmasToggleMutation.isPending || !christmasStatus?.active}
+                    data-testid="button-christmas-end"
+                  >
+                    <Pause className="w-4 h-4 mr-2" />
+                    Turn Off
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  While it is on, players can join the Winter Festival from the events list and the world map uses the winter theme.
+                </p>
+              </CardContent>
+            </Card>
 
             {eventsLoading ? (
               <div className="text-center py-8 text-muted-foreground">Loading events...</div>
@@ -3172,6 +3258,7 @@ export default function Admin() {
                           <SelectItem value="announcement">📢 Announcement</SelectItem>
                           <SelectItem value="maintenance">🔧 Maintenance</SelectItem>
                           <SelectItem value="event">🎉 Event</SelectItem>
+                          <SelectItem value="update">🚀 Game Update</SelectItem>
                         </SelectContent>
                       </Select>
                     </div>
@@ -3184,6 +3271,9 @@ export default function Admin() {
                     <Radio className="w-4 h-4 mr-2" />
                     {broadcastMutation.isPending ? "Sending..." : "Send Broadcast"}
                   </Button>
+                  <p className="text-xs text-muted-foreground">
+                    Live for online players and saved to every player's inbox.
+                  </p>
                 </CardContent>
               </Card>
               <Card className="border-cyan-500/30">
@@ -3483,6 +3573,32 @@ export default function Admin() {
                       </tbody>
                     </table>
                   </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-red-500/30">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-red-400">
+                    <AlertTriangle className="w-5 h-5" />
+                    Reset Ranks &amp; PvP Records
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    Sends every player back to Novice and clears wins, losses and PvP records — use it to undo the Mystic Tower rank inflation. Admins and AI accounts are untouched.
+                  </p>
+                  <Button
+                    variant="destructive"
+                    className="w-full"
+                    disabled={resetRanksPvpMutation.isPending}
+                    onClick={() => {
+                      if (!window.confirm("Reset every player's rank to Novice and clear all wins, losses and PvP records? This cannot be undone.")) return;
+                      resetRanksPvpMutation.mutate();
+                    }}
+                  >
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                    {resetRanksPvpMutation.isPending ? "Resetting..." : "Reset All Player Ranks & PvP"}
+                  </Button>
                 </CardContent>
               </Card>
             </div>

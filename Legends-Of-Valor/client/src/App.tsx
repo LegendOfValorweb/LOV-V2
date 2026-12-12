@@ -27,6 +27,7 @@ import AIChat from "@/pages/ai-chat";
 import Birds from "@/pages/birds";
 import Fishing from "@/pages/fishing";
 import WorldMap from "@/pages/world-map";
+import Inbox from "@/pages/inbox";
 import Base from "@/pages/base";
 import PetArena from "@/pages/pet-arena";
 import Achievements from "@/pages/achievements";
@@ -82,6 +83,7 @@ function Router() {
       <Route path="/birds" component={Birds} />
       <Route path="/fishing" component={Fishing} />
       <Route path="/world-map" component={WorldMap} />
+      <Route path="/inbox" component={Inbox} />
       <Route path="/base" component={Base} />
       <Route path="/pet-arena" component={PetArena} />
       <Route path="/achievements" component={Achievements} />

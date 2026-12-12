@@ -35,6 +35,8 @@ CREATE TABLE "accounts" (
 	"rank" text DEFAULT 'Novice' NOT NULL,
 	"wins" integer DEFAULT 0 NOT NULL,
 	"losses" integer DEFAULT 0 NOT NULL,
+	"pvp_wins" integer DEFAULT 0 NOT NULL,
+	"pvp_losses" integer DEFAULT 0 NOT NULL,
 	"stats" jsonb DEFAULT '{"Str":10,"Def":10,"Spd":10,"Int":10,"Luck":10,"Pot":0}'::jsonb NOT NULL,
 	"equipped" jsonb DEFAULT '{"weapon":null,"armor":null,"accessory1":null,"accessory2":null}'::jsonb NOT NULL,
 	"reputation_data" jsonb DEFAULT '{}'::jsonb,
@@ -976,4 +978,16 @@ CREATE INDEX "inv_items_item_id_idx" ON "inventory_items" USING btree ("item_id"
 CREATE INDEX "pets_account_id_idx" ON "pets" USING btree ("account_id");--> statement-breakpoint
 CREATE INDEX "skill_tree_nodes_account_id_idx" ON "skill_tree_nodes" USING btree ("account_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "skill_tree_nodes_account_node_uidx" ON "skill_tree_nodes" USING btree ("account_id","node_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "zone_npc_progress_account_npc_idx" ON "zone_npc_progress" USING btree ("account_id","npc_id");
+CREATE UNIQUE INDEX "zone_npc_progress_account_npc_idx" ON "zone_npc_progress" USING btree ("account_id","npc_id");--> statement-breakpoint
+CREATE TABLE "player_inbox" (
+	"id" varchar PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+	"account_id" varchar NOT NULL,
+	"title" text NOT NULL,
+	"body" text NOT NULL,
+	"category" text DEFAULT 'announcement' NOT NULL,
+	"from_name" text DEFAULT 'Legends of Valor' NOT NULL,
+	"is_read" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL
+);--> statement-breakpoint
+ALTER TABLE "player_inbox" ADD CONSTRAINT "player_inbox_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "player_inbox_account_id_idx" ON "player_inbox" USING btree ("account_id");
