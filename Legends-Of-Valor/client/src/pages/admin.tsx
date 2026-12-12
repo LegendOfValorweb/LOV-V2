@@ -1293,7 +1293,7 @@ export default function Admin() {
     } catch (error) {
       toast({
         title: "Failed to create quest",
-        description: "Server error occurred.",
+        description: error instanceof Error ? error.message : "Server error occurred.",
         variant: "destructive",
       });
     }
@@ -1310,8 +1310,12 @@ export default function Admin() {
         description: `${data.created.length} created, ${data.skipped.length} already existed. Every player can accept their own copy.`,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/quests"] });
-    } catch {
-      toast({ title: "Failed to create quick-start quests", variant: "destructive" });
+    } catch (error) {
+      toast({
+        title: "Failed to create quick-start quests",
+        description: error instanceof Error ? error.message : "Server error occurred.",
+        variant: "destructive",
+      });
     } finally {
       setCreatingQuickStart(false);
     }

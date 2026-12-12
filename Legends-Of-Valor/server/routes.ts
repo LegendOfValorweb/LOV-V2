@@ -5375,9 +5375,10 @@ export async function registerRoutes(
   });
 
   // Admin: Create quest
-  app.post("/api/admin/quests", async (req, res) => {
+  app.post("/api/admin/quests", async (req: AuthRequest, res) => {
     try {
-      const { title, description, rewards, createdBy, expiresAt, recurringType } = req.body;
+      const { title, description, rewards, createdBy: bodyCreatedBy, expiresAt, recurringType } = req.body;
+      const createdBy = req.user?.id ?? bodyCreatedBy;
       
       if (!title || !description || !createdBy) {
         return res.status(400).json({ error: "Missing required fields" });
@@ -5404,9 +5405,9 @@ export async function registerRoutes(
 
   // Admin: Publish the curated quick-start quest chain in one click.
   // Idempotent — quests that already exist (by title) are skipped.
-  app.post("/api/admin/quests/quick-start", async (req, res) => {
+  app.post("/api/admin/quests/quick-start", async (req: AuthRequest, res) => {
     try {
-      const createdBy = req.body?.adminId;
+      const createdBy = req.user?.id ?? req.body?.adminId;
       if (!createdBy) return res.status(401).json({ error: "Admin session required" });
 
       const existing = await storage.getAllQuests();
