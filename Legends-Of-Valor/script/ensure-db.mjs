@@ -61,8 +61,56 @@ try {
   process.exit(0);
 }
 
+// Idempotent schema patches for databases that already existed before a
+// column or table was added to shared/schema.ts. An existing database never
+// re-runs migrations/0000_init.sql, so without these a new column stays
+// missing and every query that selects the table fails — login returns 500,
+// leaderboards and player lists error, and the NPC roster can never be
+// created or refreshed. Every statement below is safe to run on each boot.
+const SCHEMA_PATCHES = [
+  // Added with the PvP record split (tower/NPC fights no longer count as PvP).
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS pvp_wins integer NOT NULL DEFAULT 0`,
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS pvp_losses integer NOT NULL DEFAULT 0`,
+  // Player inbox (admin announcements and game updates).
+  `CREATE TABLE IF NOT EXISTS public.player_inbox (
+     id varchar PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+     account_id varchar NOT NULL,
+     title text NOT NULL,
+     body text NOT NULL,
+     category text NOT NULL DEFAULT 'announcement',
+     from_name text NOT NULL DEFAULT 'Legends of Valor',
+     is_read boolean NOT NULL DEFAULT false,
+     created_at timestamp NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS player_inbox_account_id_idx ON public.player_inbox (account_id)`,
+  `DO $$ BEGIN
+     ALTER TABLE public.player_inbox
+       ADD CONSTRAINT player_inbox_account_id_accounts_id_fk
+       FOREIGN KEY (account_id) REFERENCES public.accounts(id)
+       ON DELETE CASCADE ON UPDATE NO ACTION;
+   EXCEPTION WHEN duplicate_object THEN NULL;
+   END $$`,
+];
+
+async function applySchemaPatches() {
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL search_path TO public");
+    for (const statement of SCHEMA_PATCHES) {
+      await client.query(statement);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[db] schema patch failed:", error.message);
+    await client.end().catch(() => {});
+    process.exit(1);
+  }
+}
+
 if (schemaPresent) {
-  console.log("[db] schema already present — nothing to do");
+  await applySchemaPatches();
+  console.log("[db] schema already present — patches applied");
   await client.end().catch(() => {});
   process.exit(0);
 }
