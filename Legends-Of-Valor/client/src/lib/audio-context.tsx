@@ -33,7 +33,7 @@ export function AudioProvider({ children }: { children: ReactNode }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [volume, setVolumeState] = useState(0.3);
   const [isMuted, setIsMuted] = useState(false);
-  const [currentTrack, setCurrentTrack] = useState(0);
+  const [currentTrack, setCurrentTrack] = useState(() => Math.floor(Math.random() * MUSIC_TRACKS.length));
   const [isLoading, setIsLoading] = useState(false);
   const [hasError, setHasError] = useState(false);
   const prevAccountIdRef = useRef<string | null>(null);
@@ -57,6 +57,13 @@ export function AudioProvider({ children }: { children: ReactNode }) {
     if (currentId === prevId) return;
 
     prevAccountIdRef.current = currentId;
+
+    // Each login starts on a random track instead of always the first song
+    const randomTrack = Math.floor(Math.random() * MUSIC_TRACKS.length);
+    setCurrentTrack(randomTrack);
+    if (audioRef.current) {
+      audioRef.current.src = MUSIC_TRACKS[randomTrack].src;
+    }
 
     if (autoplayHandlersRef.current) {
       autoplayHandlersRef.current();

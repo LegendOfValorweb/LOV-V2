@@ -71,6 +71,7 @@ const ZONE_NAMES: Record<string, string> = {
   "/ancient-ruins": "Ancient Ruins",
   "/enchanted-forest": "Enchanted Forest",
   "/quest-board": "Quest Board",
+  "/christmas": "Winter Village",
   "/casino": "The Golden Den",
   "/research-lab": "Research Lab",
   "/black-market": "Black Market",

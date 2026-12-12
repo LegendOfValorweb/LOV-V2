@@ -474,6 +474,34 @@ export const worldEvents = pgTable("world_events", {
   isActive: boolean("is_active").notNull().default(true),
 });
 
+// ── Global game settings (map theme, seasonal event state) ───────────────────
+export const gameSettings = pgTable("game_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull().default({}).$type<Record<string, any>>(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export type GameSetting = typeof gameSettings.$inferSelect;
+
+// ── Seasonal event progress (one row per player per event) ───────────────────
+export const eventProgress = pgTable("event_progress", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  accountId: varchar("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  eventId: text("event_id").notNull(),
+  score: integer("score").notNull().default(0),
+  giftsOpened: integer("gifts_opened").notNull().default(0),
+  bossDamage: integer("boss_damage").notNull().default(0),
+  claimedTiers: jsonb("claimed_tiers").notNull().default([]).$type<number[]>(),
+  lastCollectAt: timestamp("last_collect_at"),
+  lastThrowAt: timestamp("last_throw_at"),
+  lastGiftAt: timestamp("last_gift_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+}, (t) => ({
+  accountEventUnique: uniqueIndex("event_progress_account_event_idx").on(t.accountId, t.eventId),
+}));
+
+export type EventProgress = typeof eventProgress.$inferSelect;
+
 export const dimensionPortals = pgTable("dimension_portals", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   accountId: varchar("account_id").references(() => accounts.id, { onDelete: "cascade" }),
@@ -1181,6 +1209,9 @@ export const quests = pgTable("quests", {
   expiresAt: timestamp("expires_at"),
   recurringType: text("recurring_type").notNull().$type<QuestRecurringType>().default("none"),
   lastResetAt: timestamp("last_reset_at"),
+  // Starter quests can be accepted by every player (one copy each) instead of
+  // being claimed by a single player like custom admin quests.
+  isQuickStart: boolean("is_quick_start").notNull().default(false),
 });
 
 export type QuestRewards = {
@@ -1850,7 +1881,7 @@ export const PET_REVIVE_CONSUMABLE_COST = 500;
 export const guildLevelRequirements = [
   { level: 1, minDungeonFloor: 0, minDungeonsCompleted: 0, goldCost: 0 },
   { level: 2, minDungeonFloor: 1, minDungeonsCompleted: 0, goldCost: 5_000_000 },
-  { level: 3, minDungeonFloor: 5, minDungeonsCompleted: 0, goldCost: 15_000_000 },
+  { level: 3, minDungeonFloor: 1, minDungeonsCompleted: 0, goldCost: 15_000_000 },
   { level: 4, minDungeonFloor: 10, minDungeonsCompleted: 1, goldCost: 40_000_000 },
   { level: 5, minDungeonFloor: 15, minDungeonsCompleted: 1, goldCost: 100_000_000 },
   { level: 6, minDungeonFloor: 20, minDungeonsCompleted: 1, goldCost: 250_000_000 },

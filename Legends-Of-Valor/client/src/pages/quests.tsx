@@ -129,10 +129,13 @@ export default function Quests() {
   const availableQuests = allQuests.filter(q => {
     const hasAssignments = q.assignments && q.assignments.length > 0;
     const isMine = myQuestIds.has(q.id);
+    // Quick-start quests are shared templates: every player gets their own copy.
+    if (q.isQuickStart) return !isMine;
     return !hasAssignments && !isMine;
   });
   
   const takenByOthers = allQuests.filter(q => {
+    if (q.isQuickStart) return false;
     const hasAssignments = q.assignments && q.assignments.length > 0;
     const isMine = myQuestIds.has(q.id);
     return hasAssignments && !isMine;
@@ -276,9 +279,14 @@ export default function Quests() {
                               <CardTitle>{quest.title}</CardTitle>
                               <CardDescription>{quest.description}</CardDescription>
                             </div>
-                            <Badge className="bg-green-500/20 text-green-500">
-                              Available
-                            </Badge>
+                            <div className="flex items-center gap-1.5">
+                              {quest.isQuickStart && (
+                                <Badge className="bg-amber-500/20 text-amber-400">Starter</Badge>
+                              )}
+                              <Badge className="bg-green-500/20 text-green-500">
+                                Available
+                              </Badge>
+                            </div>
                           </div>
                         </CardHeader>
                         <CardContent>
