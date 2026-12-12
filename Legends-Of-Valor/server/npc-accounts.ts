@@ -1,6 +1,8 @@
 import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts, leaderboardCache } from "@shared/schema";
+import { accounts, leaderboardCache, playerRanks } from "@shared/schema";
+import { expectedRankIndex } from "@shared/balance";
+import { RANK_STAT_BONUS_PCT } from "@shared/power-calc";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 
@@ -301,6 +303,14 @@ export async function initializeNPCAccounts() {
   return { npcAccountIds };
 }
 
+// A rival's rank follows its tower progress, on the same curve the game uses
+// for players and for tower guardians, so AI accounts rank up as they climb
+// instead of sitting on Novice forever.
+function rankForNpcProgress(floor: number, level: number): string {
+  const globalLevel = (Math.max(1, floor) - 1) * 100 + Math.max(1, level);
+  return playerRanks[expectedRankIndex(globalLevel)];
+}
+
 // Scale NPC stats to match player power range
 export async function scaleNPCStats() {
   try {
@@ -340,18 +350,25 @@ export async function scaleNPCStats() {
         powerRange > 0 ? minPower + (powerRange * npc.powerLevel) : minPower,
       );
       
+      // Rank follows tower progress. Stats are budgeted before the rank bonus is
+      // applied, so the finished (post-bonus) power still never out-powers the
+      // strongest real player.
+      const rank = rankForNpcProgress(account.npcFloor, account.npcLevel);
+      const rankMult = 1 + (RANK_STAT_BONUS_PCT[rank] ?? 0) / 100;
+      const statBudget = targetPower / rankMult;
+
       // Spread the power evenly, then hand the leftover points out for flavor.
       // The stat total never exceeds the target (and so never the strongest player).
-      const baseStat = Math.max(10, Math.floor(targetPower / 5));
+      const baseStat = Math.max(10, Math.floor(statBudget / 5));
       const newStats = { Str: baseStat, Def: baseStat, Spd: baseStat, Int: baseStat, Luck: baseStat, Pot: 0 };
       const statKeys = ["Str", "Def", "Spd", "Int", "Luck"] as const;
-      for (let leftover = Math.floor(targetPower) - baseStat * 5; leftover > 0; leftover--) {
+      for (let leftover = Math.floor(statBudget) - baseStat * 5; leftover > 0; leftover--) {
         newStats[statKeys[Math.floor(Math.random() * statKeys.length)]]++;
       }
       
-      await storage.updateAccount(account.id, { stats: newStats });
+      await storage.updateAccount(account.id, { stats: newStats, rank });
       const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
-      console.log(`[NPC] Scaled ${npc.username} to power ${total} (${npc.powerLevel * 100}%)`);
+      console.log(`[NPC] Scaled ${npc.username} to ${rank} with power ${total} (${npc.powerLevel * 100}%)`);
     }
     
     console.log("[NPC] NPC stats scaling complete");
@@ -401,6 +418,8 @@ export async function progressNPCAccounts() {
       gold: account.gold + Math.floor(Math.random() * 500) + 50,
       wins: account.wins + (Math.random() < 0.6 ? 1 : 0),
       losses: account.losses + (Math.random() < 0.25 ? 1 : 0),
+      // Rivals rank up with their tower climb, just like players do.
+      rank: rankForNpcProgress(newFloor, newLevel),
     });
   }
 

@@ -32,6 +32,7 @@ const RANK_COLORS: Record<string, { badge: string; name: string }> = {
 
 const ZONE_NAMES: Record<string, string> = {
   "/world-map": "World Map",
+  "/inbox": "Inbox",
   "/shop": "General Shop",
   "/inventory": "Inventory",
   "/events": "Events Hall",
@@ -192,6 +193,7 @@ export function GameHUD() {
   const [combatCooldown, setCombatCooldown] = useState(0);
   const [activeQuests, setActiveQuests] = useState<{ id: string; status: string; quest?: { title: string } }[]>([]);
   const [questTrackerOpen, setQuestTrackerOpen] = useState(false);
+  const [unreadInbox, setUnreadInbox] = useState(0);
 
   const isVisible = location !== "/" && location !== "/admin" && !!account;
   const accountId = account?.id;
@@ -272,6 +274,22 @@ export function GameHUD() {
   }, [isVisible, accountId, accountRole]);
 
   useEffect(() => {
+    if (!isVisible || !accountId) { setUnreadInbox(0); return; }
+    const fetchUnreadInbox = async () => {
+      try {
+        const res = await fetch(`/api/accounts/${accountId}/inbox/unread-count`);
+        if (res.ok) {
+          const data = await res.json();
+          setUnreadInbox(data.unread ?? 0);
+        }
+      } catch {}
+    };
+    fetchUnreadInbox();
+    const id = setInterval(fetchUnreadInbox, 60000);
+    return () => clearInterval(id);
+  }, [isVisible, accountId, location]);
+
+  useEffect(() => {
     if (!account?.lastCombatTime) { setCombatCooldown(0); return; }
     const tick = () => {
       const elapsed = Date.now() - new Date(account.lastCombatTime!).getTime();
@@ -307,6 +325,10 @@ export function GameHUD() {
           duration: 10000,
         });
       } catch {}
+    });
+
+    src.addEventListener("inbox_message", () => {
+      setUnreadInbox((n) => n + 1);
     });
 
     src.addEventListener("rankUp", (e) => {
@@ -406,6 +428,22 @@ export function GameHUD() {
           <span className="hud-icon-sprite">🎒</span>
         </button>
         <button
+          className={`hud-icon-btn ${location === '/inbox' ? 'hud-icon-active' : ''}`}
+          onClick={() => navigateTo("/inbox")}
+          title={unreadInbox > 0 ? `Inbox (${unreadInbox} unread)` : "Inbox"}
+          style={{ position: "relative" }}
+        >
+          <span className="hud-icon-sprite">✉</span>
+          {unreadInbox > 0 && (
+            <span style={{
+              position: "absolute", top: 2, right: 2, background: "hsl(0 80% 55%)",
+              borderRadius: "50%", minWidth: 10, height: 10, padding: "0 2px",
+              fontSize: "0.45rem", display: "flex", alignItems: "center",
+              justifyContent: "center", color: "#fff", fontWeight: 700,
+            }}>{unreadInbox > 9 ? "9+" : unreadInbox}</span>
+          )}
+        </button>
+        <button
           className={`hud-icon-btn ${location === '/skills' ? 'hud-icon-active' : ''}`}
           onClick={() => navigateTo("/skills")}
           title="Skills"
@@ -447,6 +485,9 @@ export function GameHUD() {
       {menuOpen && (
         <div className="hud-menu-popup">
           <div className="hud-menu-grid">
+            <button className="hud-menu-item" onClick={() => navigateTo("/inbox")}>
+              <span>✉</span><span>Inbox{unreadInbox > 0 ? ` (${unreadInbox})` : ""}</span>
+            </button>
             <button className="hud-menu-item" onClick={() => navigateTo("/base")}>
               <span>🏰</span><span>Base</span>
             </button>

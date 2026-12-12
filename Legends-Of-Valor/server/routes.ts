@@ -3429,6 +3429,9 @@ export async function registerRoutes(
           
           if (winner) await storage.updateAccountWins(winnerId, winner.wins + 1);
           if (loser) await storage.updateAccountLosses(loserId, loser.losses + 1);
+          // PvP record is tracked separately so tower/NPC fights never inflate it.
+          if (winner) await storage.updateAccount(winnerId, { pvpWins: (winner.pvpWins || 0) + 1 });
+          if (loser) await storage.updateAccount(loserId, { pvpLosses: (loser.pvpLosses || 0) + 1 });
 
           // Honour Hall: PvP win achievements
           if (winner) {
@@ -11968,9 +11971,10 @@ export async function registerRoutes(
       const schema = z.object({
         adminId: z.string(),
         message: z.string(),
-        type: z.enum(["announcement", "maintenance", "event"]).optional(),
+        type: z.enum(["announcement", "maintenance", "event", "update"]).optional(),
+        title: z.string().optional(),
       });
-      const { adminId, message, type } = schema.parse(req.body);
+      const { adminId, message, type, title } = schema.parse(req.body);
       
       const admin = await storage.getAccount(adminId);
       if (!admin || admin.role !== "admin") {
@@ -11985,6 +11989,20 @@ export async function registerRoutes(
           timestamp: Date.now(),
         });
       }
+
+      // Also deliver to every player's inbox so offline players see it later.
+      const inboxTitle = title?.trim() || {
+        announcement: "Server Announcement",
+        maintenance: "Maintenance Notice",
+        event: "Event Announcement",
+        update: "Game Update",
+      }[type || "announcement"];
+      const delivered = await storage.createInboxMessageForPlayers({
+        title: inboxTitle,
+        body: message,
+        category: type || "announcement",
+        fromName: admin.username,
+      });
       
       await storage.createActivityFeed({
         type: "admin_broadcast",
@@ -11992,9 +12010,120 @@ export async function registerRoutes(
         metadata: { adminId, type },
       });
       
-      res.json({ success: true, recipientCount: activeSessions.size });
+      res.json({ success: true, recipientCount: activeSessions.size, inboxDelivered: delivered });
     } catch (error) {
       res.status(500).json({ error: "Failed to broadcast" });
+    }
+  });
+
+  // ==================== PLAYER INBOX ====================
+  // Personal mailbox: admin announcements and game updates. Each message is
+  // owned by one account, so every read/write is scoped to the caller.
+
+  const canAccessInbox = (req: AuthRequest, accountId: string) =>
+    req.user?.id === accountId || req.user?.role === "admin";
+
+  app.get("/api/accounts/:id/inbox", authMiddleware, async (req: AuthRequest, res) => {
+    if (!canAccessInbox(req, req.params.id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    try {
+      const messages = await storage.getInboxMessages(req.params.id);
+      res.json({ messages, unread: messages.filter((m) => !m.isRead).length });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to load inbox" });
+    }
+  });
+
+  app.get("/api/accounts/:id/inbox/unread-count", authMiddleware, async (req: AuthRequest, res) => {
+    if (!canAccessInbox(req, req.params.id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    try {
+      res.json({ unread: await storage.getUnreadInboxCount(req.params.id) });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to count unread messages" });
+    }
+  });
+
+  app.post("/api/accounts/:id/inbox/read-all", authMiddleware, async (req: AuthRequest, res) => {
+    if (!canAccessInbox(req, req.params.id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    try {
+      await storage.markAllInboxRead(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to mark inbox read" });
+    }
+  });
+
+  app.post("/api/accounts/:id/inbox/:messageId/read", authMiddleware, async (req: AuthRequest, res) => {
+    if (!canAccessInbox(req, req.params.id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    try {
+      const updated = await storage.markInboxMessageRead(req.params.id, req.params.messageId);
+      if (!updated) {
+        return res.status(404).json({ error: "Message not found" });
+      }
+      res.json(updated);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to mark message read" });
+    }
+  });
+
+  app.delete("/api/accounts/:id/inbox/:messageId", authMiddleware, async (req: AuthRequest, res) => {
+    if (!canAccessInbox(req, req.params.id)) {
+      return res.status(403).json({ error: "Forbidden" });
+    }
+    try {
+      await storage.deleteInboxMessage(req.params.id, req.params.messageId);
+      res.json({ success: true });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete message" });
+    }
+  });
+
+  // Admin: send a message to one player's inbox, or to everyone.
+  app.post("/api/admin/inbox", async (req: AuthRequest, res) => {
+    try {
+      const { title, body, category, accountId } = z.object({
+        title: z.string().min(1),
+        body: z.string().min(1),
+        category: z.enum(["announcement", "update", "event", "maintenance"]).optional(),
+        accountId: z.string().optional(),
+      }).parse(req.body);
+
+      const admin = req.user!;
+      if (accountId) {
+        const target = await storage.getAccount(accountId);
+        if (!target) {
+          return res.status(404).json({ error: "Player not found" });
+        }
+        const message = await storage.createInboxMessage({
+          accountId,
+          title,
+          body,
+          category: category || "announcement",
+          fromName: admin.username,
+        });
+        broadcastToPlayer(accountId, "inbox_message", message);
+        return res.json({ success: true, delivered: 1 });
+      }
+
+      const delivered = await storage.createInboxMessageForPlayers({
+        title,
+        body,
+        category: category || "announcement",
+        fromName: admin.username,
+      });
+      res.json({ success: true, delivered });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid message", details: error.errors });
+      }
+      res.status(500).json({ error: "Failed to send message" });
     }
   });
 

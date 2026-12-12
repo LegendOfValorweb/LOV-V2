@@ -324,6 +324,9 @@ export const accounts = pgTable("accounts", {
   rank: text("rank").notNull().default("Novice").$type<PlayerRank>(),
   wins: integer("wins").notNull().default(0),
   losses: integer("losses").notNull().default(0),
+  // PvP-only record. Tower and NPC fights add to wins/losses, never to these.
+  pvpWins: integer("pvp_wins").notNull().default(0),
+  pvpLosses: integer("pvp_losses").notNull().default(0),
   stats: jsonb("stats").notNull().default({ Str: 10, Def: 10, Spd: 10, Int: 10, Luck: 10, Pot: 0 }).$type<PlayerStats>(),
   equipped: jsonb("equipped").notNull().default({ weapon: null, armor: null, accessory1: null, accessory2: null }).$type<Equipped>(),
   reputationData: jsonb("reputation_data").$type<Record<string, number>>().default({}),
@@ -2743,3 +2746,22 @@ export const skillTreeNodesRelations = relations(skillTreeNodes, ({ one }) => ({
 }));
 
 export type SkillTreeNode = typeof skillTreeNodes.$inferSelect;
+
+// ─── Player Inbox ─────────────────────────────────────────────────────────────
+// Personal messages: admin announcements, game updates, event notices.
+export const playerInbox = pgTable("player_inbox", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  accountId: varchar("account_id").notNull().references(() => accounts.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  category: text("category").notNull().default("announcement"), // announcement | update | event | maintenance
+  fromName: text("from_name").notNull().default("Legends of Valor"),
+  isRead: boolean("is_read").notNull().default(false),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("player_inbox_account_id_idx").on(t.accountId),
+]);
+
+export const insertPlayerInboxSchema = createInsertSchema(playerInbox).omit({ id: true, createdAt: true });
+export type InsertPlayerInbox = z.infer<typeof insertPlayerInboxSchema>;
+export type PlayerInboxMessage = typeof playerInbox.$inferSelect;

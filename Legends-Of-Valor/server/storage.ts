@@ -1,4 +1,4 @@
-import { accounts, inventoryItems, events, eventRegistrations, challenges, pets, leaderboardCache, quests, questAssignments, guilds, guildMembers, guildInvites, guildChat, guildVaultLogs, guildApplications, skillAuctions, skillBids, playerSkills, activityFeed, guildBattles, trades, tradeItems, tradeHistory, soulLinks, type Account, type InsertAccount, type InventoryItem, type InsertInventoryItem, type PlayerStats, type Equipped, type PlayerRank, type Event, type InsertEvent, type EventRegistration, type InsertEventRegistration, type Challenge, type InsertChallenge, type ChallengeStatus, type Pet, type InsertPet, type PetStats, type PetTier, type LeaderboardCache, type LeaderboardEntry, type Quest, type InsertQuest, type QuestAssignment, type InsertQuestAssignment, type QuestAssignmentStatus, type QuestRewards, type Guild, type InsertGuild, type GuildMember, type InsertGuildMember, type GuildInvite, type InsertGuildInvite, type GuildBank, type GuildRole, type GuildVaultLog, type InsertGuildVaultLog, type GuildApplication, type InsertGuildApplication, type GuildApplicationStatus, type SkillAuction, type InsertSkillAuction, type SkillBid, type InsertSkillBid, type PlayerSkill, type InsertPlayerSkill, type ActivityFeed, type InsertActivityFeed, type GuildBattle, type InsertGuildBattle, type GuildBattleStatus, type Trade, type InsertTrade, type TradeItem, type InsertTradeItem, type TradeStatus, type TradeHistory, type InsertTradeHistory, type SoulLink, type InsertSoulLink, type SoulLinkStatus, type GuildChatMessage, type InsertGuildChat } from "@shared/schema";
+import { accounts, inventoryItems, events, eventRegistrations, challenges, pets, leaderboardCache, quests, questAssignments, guilds, guildMembers, guildInvites, guildChat, guildVaultLogs, guildApplications, skillAuctions, skillBids, playerSkills, activityFeed, guildBattles, trades, tradeItems, tradeHistory, soulLinks, type Account, type InsertAccount, type InventoryItem, type InsertInventoryItem, type PlayerStats, type Equipped, type PlayerRank, type Event, type InsertEvent, type EventRegistration, type InsertEventRegistration, type Challenge, type InsertChallenge, type ChallengeStatus, type Pet, type InsertPet, type PetStats, type PetTier, type LeaderboardCache, type LeaderboardEntry, type Quest, type InsertQuest, type QuestAssignment, type InsertQuestAssignment, type QuestAssignmentStatus, type QuestRewards, type Guild, type InsertGuild, type GuildMember, type InsertGuildMember, type GuildInvite, type InsertGuildInvite, type GuildBank, type GuildRole, type GuildVaultLog, type InsertGuildVaultLog, type GuildApplication, type InsertGuildApplication, type GuildApplicationStatus, type SkillAuction, type InsertSkillAuction, type SkillBid, type InsertSkillBid, type PlayerSkill, type InsertPlayerSkill, type ActivityFeed, type InsertActivityFeed, type GuildBattle, type InsertGuildBattle, type GuildBattleStatus, type Trade, type InsertTrade, type TradeItem, type InsertTradeItem, type TradeStatus, type TradeHistory, type InsertTradeHistory, type SoulLink, type InsertSoulLink, type SoulLinkStatus, type GuildChatMessage, type InsertGuildChat, playerInbox, type PlayerInboxMessage, type InsertPlayerInbox } from "@shared/schema";
 import { db } from "./db";
 import { eq, and, or, desc, asc, sql } from "drizzle-orm";
 import type { Stats } from "@shared/schema";
@@ -127,6 +127,15 @@ export interface IStorage {
   // Activity feed methods
   createActivityFeed(activity: InsertActivityFeed): Promise<ActivityFeed>;
   getRecentActivities(limit?: number): Promise<ActivityFeed[]>;
+
+  // Player inbox
+  createInboxMessage(message: InsertPlayerInbox): Promise<PlayerInboxMessage>;
+  createInboxMessageForPlayers(message: Omit<InsertPlayerInbox, "accountId">): Promise<number>;
+  getInboxMessages(accountId: string): Promise<PlayerInboxMessage[]>;
+  getUnreadInboxCount(accountId: string): Promise<number>;
+  markInboxMessageRead(accountId: string, messageId: string): Promise<PlayerInboxMessage | undefined>;
+  markAllInboxRead(accountId: string): Promise<void>;
+  deleteInboxMessage(accountId: string, messageId: string): Promise<void>;
   
   // Guild battle methods
   createGuildBattle(battle: InsertGuildBattle): Promise<GuildBattle>;
@@ -306,7 +315,7 @@ export class DatabaseStorage implements IStorage {
     return account || undefined;
   }
 
-  async updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "valorTokens" | "geneticTraits">>): Promise<Account | undefined> {
+  async updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "pvpWins" | "pvpLosses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "valorTokens" | "geneticTraits">>): Promise<Account | undefined> {
     const cap = (val: number | undefined) => val !== undefined ? Math.min(val, Number.MAX_SAFE_INTEGER) : undefined;
     const cappedData = {
       ...data,
@@ -1000,6 +1009,65 @@ export class DatabaseStorage implements IStorage {
   async updateSoulLink(id: string, data: Partial<SoulLink>): Promise<SoulLink | undefined> {
     const [link] = await db.update(soulLinks).set(data).where(eq(soulLinks.id, id)).returning();
     return link || undefined;
+  }
+
+  // ─── Player inbox ───────────────────────────────────────────────────────────
+  async createInboxMessage(message: InsertPlayerInbox): Promise<PlayerInboxMessage> {
+    const [created] = await db.insert(playerInbox).values(message as any).returning();
+    return created;
+  }
+
+  async createInboxMessageForPlayers(message: Omit<InsertPlayerInbox, "accountId">): Promise<number> {
+    // NPC accounts never sign in, so admin mail only goes to real players.
+    const result = await db.execute(sql`
+      INSERT INTO player_inbox (account_id, title, body, category, from_name)
+      SELECT id,
+             ${message.title},
+             ${message.body},
+             ${message.category ?? "announcement"},
+             ${message.fromName ?? "Legends of Valor"}
+      FROM accounts
+      WHERE role <> 'npc'
+    `);
+    return result.rowCount ?? 0;
+  }
+
+  async getInboxMessages(accountId: string): Promise<PlayerInboxMessage[]> {
+    return db
+      .select()
+      .from(playerInbox)
+      .where(eq(playerInbox.accountId, accountId))
+      .orderBy(desc(playerInbox.createdAt));
+  }
+
+  async getUnreadInboxCount(accountId: string): Promise<number> {
+    const [row] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(playerInbox)
+      .where(and(eq(playerInbox.accountId, accountId), eq(playerInbox.isRead, false)));
+    return row?.n ?? 0;
+  }
+
+  async markInboxMessageRead(accountId: string, messageId: string): Promise<PlayerInboxMessage | undefined> {
+    const [updated] = await db
+      .update(playerInbox)
+      .set({ isRead: true })
+      .where(and(eq(playerInbox.accountId, accountId), eq(playerInbox.id, messageId)))
+      .returning();
+    return updated;
+  }
+
+  async markAllInboxRead(accountId: string): Promise<void> {
+    await db
+      .update(playerInbox)
+      .set({ isRead: true })
+      .where(and(eq(playerInbox.accountId, accountId), eq(playerInbox.isRead, false)));
+  }
+
+  async deleteInboxMessage(accountId: string, messageId: string): Promise<void> {
+    await db
+      .delete(playerInbox)
+      .where(and(eq(playerInbox.accountId, accountId), eq(playerInbox.id, messageId)));
   }
 }
 

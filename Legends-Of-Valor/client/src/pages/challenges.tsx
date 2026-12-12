@@ -344,8 +344,8 @@ export default function Challenges() {
             </div>
             <div className="flex items-center gap-4">
               <div className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground">W: {account.wins}</span>
-                <span className="text-muted-foreground">L: {account.losses}</span>
+                <span className="text-muted-foreground">W: {account.pvpWins ?? 0}</span>
+                <span className="text-muted-foreground">L: {account.pvpLosses ?? 0}</span>
               </div>
               <Dialog open={challengeDialogOpen} onOpenChange={setChallengeDialogOpen}>
                 <DialogTrigger asChild>
@@ -372,7 +372,7 @@ export default function Challenges() {
                             <div>
                               <p className="font-medium">{player.username}</p>
                               <p className="text-xs text-muted-foreground">
-                                {player.wins}W - {player.losses}L
+                                {player.pvpWins ?? 0}W - {player.pvpLosses ?? 0}L
                               </p>
                             </div>
                           </div>
