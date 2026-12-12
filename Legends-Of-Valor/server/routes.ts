@@ -20,13 +20,16 @@ import {
   getAchievementDisplayName,
   SERVER_ACHIEVEMENT_DEFS,
 } from "./server-achievements";
-import { storage, evictAccountCache } from "./storage";
+import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
 import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
+import { GEMS, GEM_BY_ID, gemItemId, gemFromItemId, totalSockets, GEM_ITEM_PREFIX } from "@shared/gems-data";
+import { MAX_UPGRADE_LEVEL, upgradeGoldCost, upgradeMaterials, upgradeStatMultiplier } from "@shared/upgrade-table";
+import { gearCombatBonuses, type EquippedGearRow } from "@shared/gear-bonuses";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents, playerClaims, playerInbox, hasTrainedStats } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
 import { z } from "zod";
@@ -709,9 +712,34 @@ export async function registerRoutes(
       console.error("[Combat] Failed to resolve race passives:", e);
     }
 
+    // Equipment multipliers: reforge levels and socketed gems.
+    let gearBonuses = { damagePct: 0, critPct: 0, guardPct: 0, drainPct: 0 };
+    try {
+      const inventory = await storage.getInventoryByAccount(accountId);
+      const acct = await storage.getAccount(accountId);
+      const equipped = ((acct?.equipped) || {}) as Record<string, string | null | undefined>;
+      const rows: EquippedGearRow[] = [];
+      for (const [slot, equippedId] of Object.entries(equipped)) {
+        if (!equippedId) continue;
+        const row = inventory.find((i) => i.id === equippedId) || inventory.find((i) => i.itemId === equippedId);
+        if (row) {
+          rows.push({
+            slot,
+            itemId: row.itemId,
+            upgradeLevel: row.upgradeLevel,
+            gems: row.gems as EquippedGearRow["gems"],
+          });
+        }
+      }
+      gearBonuses = gearCombatBonuses(rows);
+    } catch (e) {
+      console.error("[Combat] Failed to resolve gear bonuses:", e);
+    }
+
     return {
       weaponSpecial, raceCritBonus, raceLifeStealPct, raceImmunities,
       raceDodgeBonus, raceDamageReduction, raceThornsPct, raceCounterChance, raceBonusDamagePct,
+      gearBonuses,
     };
   }
 
@@ -2086,6 +2114,213 @@ export async function registerRoutes(
     }
   });
 
+  // ==================== GEAR REFORGING, GEM FORGING & INFUSION ====================
+
+  const resolveGearDef = async (itemId: string) => {
+    const { ALL_ITEMS } = await import("../client/src/lib/items-data");
+    return ALL_ITEMS.find((i: { id: string }) => i.id === itemId);
+  };
+
+  // The full gem catalogue (materials, costs and multipliers) for the forge UI.
+  app.get("/api/gems", (_req, res) => {
+    res.json(GEMS);
+  });
+
+  // Gems the account has forged but not yet infused.
+  app.get("/api/accounts/:id/gems", async (req, res) => {
+    try {
+      const inventory = await storage.getInventoryByAccount(req.params.id);
+      const owned = inventory
+        .filter((i) => i.itemId.startsWith(GEM_ITEM_PREFIX))
+        .map((i) => ({ inventoryId: i.id, itemId: i.itemId, gem: gemFromItemId(i.itemId) }))
+        .filter((g) => !!g.gem);
+      res.json(owned);
+    } catch (error) {
+      console.error("Failed to load gems:", error);
+      res.status(500).json({ error: "Failed to load gems" });
+    }
+  });
+
+  // Forge a gem from gathered materials. The materials are consumed.
+  app.post("/api/accounts/:id/gems/craft", async (req, res) => {
+    try {
+      const def = GEM_BY_ID[req.body?.gemId];
+      if (!def) return res.status(400).json({ error: "Unknown gem" });
+
+      const account = await storage.getAccount(req.params.id);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+      const inventory = await storage.getInventoryByAccount(account.id);
+
+      for (const mat of def.materials) {
+        const held = inventory.filter((i) => i.itemId === mat.id).length;
+        if (held < mat.qty) {
+          return res.status(400).json({ error: `Need ${mat.qty - held} more ${mat.id.replace(/_/g, " ")}` });
+        }
+      }
+      if ((account.gold || 0) < def.goldCost) {
+        return res.status(400).json({ error: "Not enough gold", needed: def.goldCost });
+      }
+
+      for (const mat of def.materials) {
+        const rows = inventory.filter((i) => i.itemId === mat.id).slice(0, mat.qty);
+        for (const row of rows) await db.delete(inventoryItems).where(eq(inventoryItems.id, row.id));
+      }
+      await storage.updateAccount(account.id, { gold: account.gold - def.goldCost });
+
+      const [gemRow] = await db.insert(inventoryItems).values({
+        accountId: account.id,
+        itemId: gemItemId(def.id),
+        stats: {},
+        sockets: 0,
+        gems: [],
+      }).returning();
+
+      evictAccountCache(account.id);
+      evictInventoryCache(account.id);
+      res.json({ success: true, gem: def, inventoryItem: gemRow });
+    } catch (error) {
+      console.error("Failed to forge gem:", error);
+      res.status(500).json({ error: "Failed to forge gem" });
+    }
+  });
+
+  // Reforge a piece of gear one level higher (+1 … +10), multiplying its stats.
+  app.post("/api/inventory/:id/upgrade", async (req, res) => {
+    try {
+      const item = await storage.getInventoryItem(req.params.id);
+      if (!item) return res.status(404).json({ error: "Item not found" });
+      const base = await resolveGearDef(item.itemId);
+      if (!base) return res.status(400).json({ error: "This item cannot be reforged" });
+
+      const level = item.upgradeLevel || 0;
+      if (level >= MAX_UPGRADE_LEVEL) {
+        return res.status(400).json({ error: "Item is already at maximum reforge level" });
+      }
+
+      const account = await storage.getAccount(item.accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+      const inventory = await storage.getInventoryByAccount(account.id);
+
+      const gold = upgradeGoldCost(base.price, level);
+      const materials = upgradeMaterials(level + 1);
+      for (const mat of materials) {
+        const held = inventory.filter((i) => i.itemId === mat.id).length;
+        if (held < mat.qty) {
+          return res.status(400).json({ error: `Need ${mat.qty - held} more ${mat.id.replace(/_/g, " ")}` });
+        }
+      }
+      if ((account.gold || 0) < gold) {
+        return res.status(400).json({ error: "Not enough gold", needed: gold });
+      }
+
+      for (const mat of materials) {
+        const rows = inventory.filter((i) => i.itemId === mat.id).slice(0, mat.qty);
+        for (const row of rows) await db.delete(inventoryItems).where(eq(inventoryItems.id, row.id));
+      }
+      await storage.updateAccount(account.id, { gold: account.gold - gold });
+
+      const ratio = upgradeStatMultiplier(level + 1) / upgradeStatMultiplier(level);
+      const current = (item.stats || {}) as Record<string, number>;
+      const nextStats: Record<string, number> = {};
+      for (const stat of Object.keys(current)) {
+        nextStats[stat] = Math.floor((Number(current[stat]) || 0) * ratio);
+      }
+
+      await db.update(inventoryItems)
+        .set({ upgradeLevel: level + 1, stats: nextStats })
+        .where(eq(inventoryItems.id, item.id));
+
+      evictAccountCache(account.id);
+      evictInventoryCache(account.id);
+      res.json({ success: true, upgradeLevel: level + 1, stats: nextStats, goldSpent: gold, materials });
+    } catch (error) {
+      console.error("Failed to reforge item:", error);
+      res.status(500).json({ error: "Failed to reforge item" });
+    }
+  });
+
+  // Infuse a forged gem into a socket, multiplying the host item's stat.
+  app.post("/api/accounts/:id/inventory/:itemId/infuse-gem", async (req, res) => {
+    try {
+      const item = await storage.getInventoryItem(req.params.itemId);
+      if (!item || item.accountId !== req.params.id) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+      const base = await resolveGearDef(item.itemId);
+      if (!base || !["weapon", "armor", "accessory", "shield"].includes(base.type)) {
+        return res.status(400).json({ error: "Only equipment can hold gems" });
+      }
+
+      const sockets = totalSockets(base.tier, item.sockets || 0);
+      const gems = [...((item.gems as { gemId: string; stats: Record<string, number> }[]) || [])];
+      if (gems.length >= sockets) {
+        return res.status(400).json({ error: "No open sockets — reforge or remove a gem first" });
+      }
+
+      const gemRow = await storage.getInventoryItem(req.body?.gemInventoryId);
+      if (!gemRow || gemRow.accountId !== req.params.id) {
+        return res.status(404).json({ error: "Gem not found in inventory" });
+      }
+      const def = gemFromItemId(gemRow.itemId);
+      if (!def) return res.status(400).json({ error: "That item is not a gem" });
+
+      const current = (item.stats || {}) as Record<string, number>;
+      const hostValue = Number(current[def.stat]) || Number((base.stats as Record<string, number>)[def.stat]) || 1;
+      const statValue = Math.max(1, Math.floor(hostValue * def.statPct));
+
+      gems.push({ gemId: def.id, stats: { [def.stat]: statValue } });
+      const nextStats = { ...current, [def.stat]: (Number(current[def.stat]) || 0) + statValue };
+
+      await db.update(inventoryItems).set({ gems, stats: nextStats }).where(eq(inventoryItems.id, item.id));
+      await db.delete(inventoryItems).where(eq(inventoryItems.id, gemRow.id));
+
+      evictAccountCache(item.accountId);
+      evictInventoryCache(item.accountId);
+      res.json({ success: true, gems, stats: nextStats, sockets, gem: def });
+    } catch (error) {
+      console.error("Failed to infuse gem:", error);
+      res.status(500).json({ error: "Failed to infuse gem" });
+    }
+  });
+
+  // Pop a socketed gem back into the inventory.
+  app.post("/api/accounts/:id/inventory/:itemId/remove-gem", async (req, res) => {
+    try {
+      const item = await storage.getInventoryItem(req.params.itemId);
+      if (!item || item.accountId !== req.params.id) {
+        return res.status(404).json({ error: "Item not found" });
+      }
+      const gems = [...((item.gems as { gemId: string; stats: Record<string, number> }[]) || [])];
+      const index = Number(req.body?.index);
+      if (!Number.isInteger(index) || index < 0 || index >= gems.length) {
+        return res.status(400).json({ error: "No gem in that socket" });
+      }
+
+      const [removed] = gems.splice(index, 1);
+      const current = (item.stats || {}) as Record<string, number>;
+      const nextStats = { ...current };
+      for (const [stat, value] of Object.entries(removed.stats || {})) {
+        nextStats[stat] = Math.max(0, (Number(nextStats[stat]) || 0) - (Number(value) || 0));
+      }
+
+      await db.update(inventoryItems).set({ gems, stats: nextStats }).where(eq(inventoryItems.id, item.id));
+      await db.insert(inventoryItems).values({
+        accountId: item.accountId,
+        itemId: gemItemId(removed.gemId),
+        stats: {},
+        sockets: 0,
+        gems: [],
+      });
+
+      evictAccountCache(item.accountId);
+      evictInventoryCache(item.accountId);
+      res.json({ success: true, gems, stats: nextStats });
+    } catch (error) {
+      console.error("Failed to remove gem:", error);
+      res.status(500).json({ error: "Failed to remove gem" });
+    }
+  });
+
   app.get("/api/accounts", authMiddleware, adminMiddleware, async (_req, res) => {
     const accounts = await storage.getAllAccounts();
     const players = accounts.filter(a => a.role === "player");
@@ -3307,10 +3542,10 @@ export async function registerRoutes(
                 { Str: Math.floor(attackerStats.Str * actionMult), Def: attackerStats.Def, Spd: attackerStats.Spd, Int: Math.floor(attackerStats.Int * actionMult), Luck: attackerStats.Luck },
                 { Str: defenderStats.Str, Def: defenderStats.Def, Spd: defenderStats.Spd, Int: defenderStats.Int, Luck: defenderStats.Luck },
                 attackerAction,
-                aExtras.raceCritBonus,
-                aExtras.raceLifeStealPct,
-                aExtras.raceDamageReduction,
-                aExtras.raceBonusDamagePct,
+                aExtras.raceCritBonus + (aExtras.gearBonuses?.critPct || 0),
+                aExtras.raceLifeStealPct + (aExtras.gearBonuses?.drainPct || 0),
+                Math.min(0.75, aExtras.raceDamageReduction + (aExtras.gearBonuses?.guardPct || 0)),
+                aExtras.raceBonusDamagePct + (aExtras.gearBonuses?.damagePct || 0),
               );
 
               if (dmgResult.missed) {

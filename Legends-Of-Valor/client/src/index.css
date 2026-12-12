@@ -3178,6 +3178,103 @@
   border-color: hsl(45 50% 40% / 0.6);
 }
 
+/* ── Leaving the arena ──────────────────────────────────────────────────
+   A player may step out while the rival hasn't answered; the fight waits
+   on the server and the next resolved move brings it back on its own. */
+.combat-leave-btn {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 30;
+  padding: 5px 12px;
+  font-family: var(--font-serif);
+  font-size: 0.7rem;
+  letter-spacing: 0.04em;
+  color: hsl(45 10% 82%);
+  background: hsl(240 8% 16% / 0.85);
+  border: 1px solid hsl(45 40% 30% / 0.45);
+  border-radius: 3px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.combat-leave-btn:hover {
+  background: hsl(240 8% 24%);
+  border-color: hsl(45 50% 40% / 0.6);
+}
+
+.combat-waiting-panel {
+  flex-wrap: wrap;
+}
+
+.combat-leave-inline {
+  padding: 0;
+  font-family: var(--font-serif);
+  font-size: 0.75rem;
+  color: hsl(45 80% 60%);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.combat-minimized-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background: linear-gradient(160deg, hsl(240 12% 13%), hsl(240 12% 8%));
+  border: 1px solid hsl(45 40% 30% / 0.45);
+  border-radius: 6px;
+  font-family: var(--font-serif);
+  color: hsl(45 10% 82%);
+}
+
+.combat-minimized-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.combat-minimized-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.combat-minimized-round {
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: hsl(45 10% 60%);
+}
+
+.combat-minimized-status {
+  margin: 0;
+  font-size: 0.78rem;
+  color: hsl(45 10% 62%);
+}
+
+.combat-rejoin-btn {
+  align-self: flex-start;
+  padding: 8px 20px;
+  font-family: var(--font-serif);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: hsl(240 20% 8%);
+  background: linear-gradient(180deg, hsl(45 90% 58%), hsl(38 90% 46%));
+  border: 1px solid hsl(45 90% 65% / 0.7);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.combat-rejoin-btn:hover {
+  filter: brightness(1.08);
+}
+
 .combat-round-banner {
   position: relative;
   z-index: 10;

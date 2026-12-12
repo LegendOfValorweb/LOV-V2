@@ -100,6 +100,8 @@ const SCHEMA_PATCHES = [
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS recurring_type text NOT NULL DEFAULT 'none'`,
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS last_reset_at timestamp`,
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS is_quick_start boolean NOT NULL DEFAULT false`,
+  // Reforging level on gear (added with the gear/gem overhaul).
+  `ALTER TABLE public.inventory_items ADD COLUMN IF NOT EXISTS upgrade_level integer NOT NULL DEFAULT 0`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk

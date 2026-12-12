@@ -3,6 +3,9 @@ import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useGame } from "@/lib/game-context";
 import { getItemById, ALL_ITEMS, TIER_LABELS, getResourceById, RESOURCE_ITEMS, type ResourceItem } from "@/lib/items-data";
+import { getItemImage } from "@/lib/item-images";
+import { GemForgeDialog, ItemUpgradeDialog, GemSocketDialog } from "@/components/gear-forge";
+import { GEMS, gemFromItemId, totalSockets } from "@shared/gems-data";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -127,7 +130,10 @@ export default function Inventory() {
   const [sellDialog, setSellDialog] = useState<{ inventoryItem: InventoryItem; item: Item } | null>(null);
   const [isSelling, setIsSelling] = useState(false);
   const [isTrainingStat, setIsTrainingStat] = useState(false);
-  const [activeTab, setActiveTab] = useState<"all" | "weapon" | "armor" | "accessory" | "shield" | "resource">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "weapon" | "armor" | "accessory" | "shield" | "resource" | "gem">("all");
+  const [gemForgeOpen, setGemForgeOpen] = useState(false);
+  const [upgradeDialog, setUpgradeDialog] = useState<InventoryItem | null>(null);
+  const [socketDialog, setSocketDialog] = useState<InventoryItem | null>(null);
   const [hoveredItem, setHoveredItem] = useState<{ item: Item; invItem?: InventoryItem; pos: { x: number; y: number }; slot?: string } | null>(null);
   const [selectedItem, setSelectedItem] = useState<{ item: Item; invItem: InventoryItem } | null>(null);
   const [enchantDialog, setEnchantDialog] = useState<InventoryItem | null>(null);
@@ -187,9 +193,15 @@ export default function Inventory() {
     return Object.values(counts);
   }, [inventory]);
 
+  const gemInventoryItems = useMemo(() => {
+    return inventory
+      .map(inv => ({ inv, gem: gemFromItemId(inv.itemId) }))
+      .filter((entry): entry is { inv: InventoryItem; gem: NonNullable<ReturnType<typeof gemFromItemId>> } => !!entry.gem);
+  }, [inventory]);
+
   const filteredInventoryItems = useMemo(() => {
     if (activeTab === "all") return inventoryItems;
-    if (activeTab === "resource") return [];
+    if (activeTab === "resource" || activeTab === "gem") return [];
     return inventoryItems.filter(item => item.type === activeTab);
   }, [inventoryItems, activeTab]);
 
@@ -584,13 +596,24 @@ export default function Inventory() {
             <div className="rpg-inv-panel" style={{ flex: 1 }}>
               <div className="rpg-inv-panel-header">
                 🎒 Inventory
-                <span style={{ marginLeft: "auto", fontSize: "0.65rem", fontFamily: "var(--font-mono)", color: "hsl(45 10% 60%)" }}>
+                <button
+                  onClick={() => setGemForgeOpen(true)}
+                  style={{
+                    marginLeft: "auto", padding: "2px 10px", fontSize: "0.65rem", fontFamily: "var(--font-serif)",
+                    background: "linear-gradient(180deg, hsl(200 60% 32%) 0%, hsl(200 50% 22%) 100%)",
+                    border: "1px solid hsl(200 60% 45% / 0.6)", borderRadius: 3,
+                    color: "hsl(200 90% 85%)", cursor: "pointer",
+                  }}
+                >
+                  💠 Gem Forge
+                </button>
+                <span style={{ marginLeft: 8, fontSize: "0.65rem", fontFamily: "var(--font-mono)", color: "hsl(45 10% 60%)" }}>
                   {inventoryItems.length} items · {totalValue.toLocaleString()} gold value
                 </span>
               </div>
 
               <div className="rpg-inv-tab-bar">
-                {(["all", "weapon", "armor", "accessory", "shield", "resource"] as const).map(tab => (
+                {(["all", "weapon", "armor", "accessory", "shield", "resource", "gem"] as const).map(tab => (
                   <div
                     key={tab}
                     className={cn("rpg-inv-tab", activeTab === tab && "rpg-inv-tab-active")}
@@ -601,6 +624,7 @@ export default function Inventory() {
                       : tab === "armor" ? "🥋 Arm"
                       : tab === "accessory" ? "💎 Amulet"
                       : tab === "shield" ? "🛡 Shield"
+                      : tab === "gem" ? `💠 Gems${gemInventoryItems.length > 0 ? ` (${gemInventoryItems.length})` : ""}`
                       : `🌿 Res${resourceInventoryItems.length > 0 ? ` (${resourceInventoryItems.reduce((s, r) => s + r.count, 0)})` : ""}`}
                   </div>
                 ))}
@@ -645,6 +669,37 @@ export default function Inventory() {
                     })
                   )}
                 </div>
+              ) : activeTab === "gem" ? (
+                <div style={{ padding: "8px 6px", maxHeight: "calc(100vh - 350px)", overflowY: "auto" }}>
+                  {gemInventoryItems.length === 0 ? (
+                    <div style={{ textAlign: "center", color: "hsl(45 10% 40%)", fontSize: "0.7rem", padding: "20px 0", fontFamily: "var(--font-serif)", fontStyle: "italic" }}>
+                      No gems yet. Open the 💠 Gem Forge to craft one from gathered materials.
+                    </div>
+                  ) : (
+                    gemInventoryItems.map(({ inv, gem }) => (
+                      <div key={inv.id} style={{
+                        display: "flex", alignItems: "center", justifyContent: "space-between",
+                        padding: "6px 8px", marginBottom: 3, borderRadius: 3,
+                        background: "hsl(240 8% 11%)", border: `1px solid ${gem.color}44`,
+                      }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <span style={{ width: 12, height: 12, transform: "rotate(45deg)", background: gem.color, borderRadius: 2, boxShadow: `0 0 6px ${gem.color}` }} />
+                          <div>
+                            <div style={{ fontFamily: "var(--font-serif)", fontSize: "0.75rem", color: gem.color, fontWeight: 600 }}>{gem.name}</div>
+                            <div style={{ fontSize: "0.6rem", color: "hsl(45 10% 45%)", fontFamily: "var(--font-mono)" }}>
+                              +{Math.round(gem.statPct * 100)}% weapon {gem.stat}
+                              {gem.bonus.damagePct ? ` · +${Math.round(gem.bonus.damagePct * 100)}% dmg` : ""}
+                              {gem.bonus.critPct ? ` · +${Math.round(gem.bonus.critPct * 100)}% crit` : ""}
+                              {gem.bonus.guardPct ? ` · +${Math.round(gem.bonus.guardPct * 100)}% guard` : ""}
+                              {gem.bonus.drainPct ? ` · +${Math.round(gem.bonus.drainPct * 100)}% drain` : ""}
+                            </div>
+                          </div>
+                        </div>
+                        <span style={{ fontSize: "0.6rem", color: "hsl(45 10% 45%)", fontFamily: "var(--font-mono)" }}>infusable</span>
+                      </div>
+                    ))
+                  )}
+                </div>
               ) : (
               <div className="rpg-inv-grid" style={{ gridTemplateColumns: "repeat(8, 48px)" }}>
                 {filteredInventoryItems.map((item) => (
@@ -661,7 +716,24 @@ export default function Inventory() {
                     onDoubleClick={() => handleQuickEquip(item)}
                     title={item.name}
                   >
-                    {ITEM_TYPE_ICONS[item.type] || "?"}
+                    <img
+                      src={getItemImage(item)}
+                      alt={item.name}
+                      loading="lazy"
+                      style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: 2 }}
+                      onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                    />
+                    {(item.invItem.upgradeLevel || 0) > 0 && (
+                      <span style={{
+                        position: "absolute", right: 1, bottom: 0, fontSize: "0.5rem", fontFamily: "var(--font-mono)",
+                        color: "hsl(45 95% 65%)", textShadow: "0 0 3px #000",
+                      }}>+{item.invItem.upgradeLevel}</span>
+                    )}
+                    {(item.invItem.gems?.length || 0) > 0 && (
+                      <span style={{ position: "absolute", left: 2, top: 1, fontSize: "0.5rem", color: "hsl(200 90% 75%)" }}>
+                        ◆{item.invItem.gems.length}
+                      </span>
+                    )}
                   </div>
                 ))}
                 {Array.from({ length: emptySlotCount }).map((_, i) => (
@@ -728,6 +800,28 @@ export default function Inventory() {
                   >
                     ✦ Enchant
                   </button>
+                  <button
+                    onClick={() => setUpgradeDialog(selectedItem.invItem)}
+                    style={{
+                      padding: "4px 12px", fontSize: "0.7rem", fontFamily: "var(--font-serif)",
+                      background: "linear-gradient(180deg, hsl(45 60% 32%) 0%, hsl(45 50% 20%) 100%)",
+                      border: "1px solid hsl(45 60% 45% / 0.6)", borderRadius: 3,
+                      color: "hsl(45 95% 85%)", cursor: "pointer",
+                    }}
+                  >
+                    ⚒ Reforge +{selectedItem.invItem.upgradeLevel || 0}
+                  </button>
+                  <button
+                    onClick={() => setSocketDialog(selectedItem.invItem)}
+                    style={{
+                      padding: "4px 12px", fontSize: "0.7rem", fontFamily: "var(--font-serif)",
+                      background: "linear-gradient(180deg, hsl(200 60% 30%) 0%, hsl(200 50% 20%) 100%)",
+                      border: "1px solid hsl(200 60% 45% / 0.6)", borderRadius: 3,
+                      color: "hsl(200 90% 85%)", cursor: "pointer",
+                    }}
+                  >
+                    💠 Gems ({selectedItem.invItem.gems?.length || 0}/{totalSockets(selectedItem.item.tier, selectedItem.invItem.sockets || 0)})
+                  </button>
                   {canSell && (
                     <button
                       onClick={() => setSellDialog({ inventoryItem: selectedItem.invItem, item: selectedItem.item })}
@@ -757,6 +851,36 @@ export default function Inventory() {
           slot={hoveredItem.slot}
         />
       )}
+
+      <GemForgeDialog
+        open={gemForgeOpen}
+        onOpenChange={setGemForgeOpen}
+        accountId={account.id}
+        gold={account.gold || 0}
+        inventory={inventory}
+        onDone={refreshInventory}
+      />
+
+      <ItemUpgradeDialog
+        open={!!upgradeDialog}
+        onOpenChange={(open) => !open && setUpgradeDialog(null)}
+        invItem={upgradeDialog}
+        baseItem={upgradeDialog ? getItemById(upgradeDialog.itemId) || null : null}
+        accountId={account.id}
+        gold={account.gold || 0}
+        inventory={inventory}
+        onDone={async () => { await refreshInventory(); setUpgradeDialog(null); }}
+      />
+
+      <GemSocketDialog
+        open={!!socketDialog}
+        onOpenChange={(open) => !open && setSocketDialog(null)}
+        invItem={socketDialog}
+        baseItem={socketDialog ? getItemById(socketDialog.itemId) || null : null}
+        accountId={account.id}
+        inventory={inventory}
+        onDone={refreshInventory}
+      />
 
       <Dialog open={!!equipDialog} onOpenChange={() => setEquipDialog(null)}>
         <DialogContent>
