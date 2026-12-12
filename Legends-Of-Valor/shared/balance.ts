@@ -178,6 +178,9 @@ export function expectedRankIndex(level: number): number {
 // with wins, so a purchase opens the tower but never skips the ladder.
 export const PACK_TOP_VALOR = 9_999;
 
+/** Gold a player pays a name-scribe to rename one pet. */
+export const PET_RENAME_COST = 25_000;
+
 /** Global level whose reference power a pack of `priceValor` tokens is worth. */
 export function packTargetLevel(priceValor: number): number {
   const topLevel = MAX_TOWER_FLOOR * LEVELS_PER_FLOOR;

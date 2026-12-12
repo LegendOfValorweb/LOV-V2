@@ -1,6 +1,6 @@
 import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts, leaderboardCache, playerRanks } from "@shared/schema";
+import { accounts, leaderboardCache, playerRanks, type Guild, type PlayerRank } from "@shared/schema";
 import { expectedRankIndex } from "@shared/balance";
 import { RANK_STAT_BONUS_PCT } from "@shared/power-calc";
 import { eq } from "drizzle-orm";
@@ -189,6 +189,20 @@ function hashName(name: string): number {
   return h;
 }
 
+// Rivals keep their own hours instead of sitting in the game around the clock.
+// Each handle has a fixed slot in an hourly cycle and stays online for most of
+// it, so the roster always has some rivals around and some away.
+const NPC_PRESENCE_CYCLE_MS = 60 * 60 * 1000;
+
+/** Whether a rival is currently online. Real players are never passed here. */
+export function isNpcOnline(username: string, now: number = Date.now()): boolean {
+  const hash = hashName(username);
+  // Between 55% and 85% of the cycle online, staggered per handle.
+  const onlineShare = 0.55 + (hash % 31) / 100;
+  const phase = ((now + (hash % NPC_PRESENCE_CYCLE_MS)) % NPC_PRESENCE_CYCLE_MS) / NPC_PRESENCE_CYCLE_MS;
+  return phase < onlineShare;
+}
+
 /** Stable style, title, taunt and win bonus for a rival (real players get "balanced"). */
 export function getNpcProfile(username: string): {
   isNpc: boolean;
@@ -241,9 +255,11 @@ async function removeStaleNPCDuplicates(): Promise<void> {
 // Place the roster into small rival guilds (max NPC_GUILD_SIZE each).
 async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
   const byName = new Map((await storage.getAllGuilds()).map(g => [g.name, g]));
-  const plannedGuildIds = new Set<string>();
   let changed = 0;
 
+  // Resolve every rival guild first, so placing members can tell a rival guild
+  // from a player guild.
+  const planned: { guild: Guild; roster: string[] }[] = [];
   for (let i = 0; i < npcAccountIds.length; i += NPC_GUILD_SIZE) {
     const roster = npcAccountIds.slice(i, i + NPC_GUILD_SIZE);
     const name = NPC_GUILD_NAMES[Math.floor(i / NPC_GUILD_SIZE)];
@@ -256,8 +272,11 @@ async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
       changed++;
       console.log(`[NPC] Created NPC guild: ${name}`);
     }
-    plannedGuildIds.add(guild.id);
+    planned.push({ guild, roster });
+  }
+  const plannedGuildIds = new Set(planned.map(p => p.guild.id));
 
+  for (const { guild, roster } of planned) {
     const members = new Set((await storage.getGuildMembers(guild.id)).map(m => m.accountId));
     for (const id of roster) {
       if (id === guild.masterId) {
@@ -269,17 +288,22 @@ async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
         continue;
       }
       if (members.has(id)) continue;
+
+      // A rival a player recruited into their guild stays there.
+      const membership = await storage.getGuildMember(id);
+      if (membership && !plannedGuildIds.has(membership.guildId)) continue;
+
       // An account can only hold one guild row, so leave the old guild first.
-      await storage.removeGuildMember(id);
+      if (membership) await storage.removeGuildMember(id);
       await storage.addGuildMember({ guildId: guild.id, accountId: id });
       changed++;
     }
   }
 
-  // NPCs left in a guild outside the plan (e.g. the old single NPC guild) leave it.
+  // NPCs left in an old rival guild leave it; recruited rivals stay put.
   const npcIds = new Set(npcAccountIds);
   for (const guild of Array.from(byName.values())) {
-    if (plannedGuildIds.has(guild.id)) continue;
+    if (plannedGuildIds.has(guild.id) || !npcIds.has(guild.masterId)) continue;
     for (const member of await storage.getGuildMembers(guild.id)) {
       if (npcIds.has(member.accountId)) {
         await storage.removeGuildMember(member.accountId);
@@ -351,10 +375,19 @@ export async function initializeNPCAccounts() {
 // A rival's rank follows its tower progress, on the same curve the game uses
 // for players and for tower guardians, so AI accounts rank up as they climb
 // instead of sitting on Novice forever.
-function rankForNpcProgress(floor: number, level: number): string {
+function rankForNpcProgress(floor: number, level: number): PlayerRank {
   const globalLevel = (Math.max(1, floor) - 1) * 100 + Math.max(1, level);
   return playerRanks[expectedRankIndex(globalLevel)];
 }
+
+// The rival ladder spans from a farmable noob to the strongest real player, so
+// there is always someone worth fighting and someone who can still win. The band
+// is anchored to the live player ladder, but it opens up even when every player
+// happens to hold the same power (a fresh server), instead of collapsing the
+// whole roster onto one identical stat block.
+const NPC_NOOB_RATIO = 0.35;    // weakest rival: a genuine noob
+const NPC_MIN_POWER = 15;       // never scale a rival below a token threat
+const NPC_REFERENCE_POWER = 50; // 5 stats × 10 — the level-1 reference player
 
 // Scale NPC stats to match player power range
 export async function scaleNPCStats() {
@@ -362,79 +395,58 @@ export async function scaleNPCStats() {
     // Get all non-NPC player accounts
     const allAccounts = await storage.getAllAccounts();
     const playerAccounts = allAccounts.filter(acc => !isNPCAccount(acc.username) && acc.role !== "admin");
-    
-    if (playerAccounts.length === 0) {
-      console.log("[NPC] No players to scale against, using defaults");
-      return;
-    }
-    
-    // Calculate total power for each player (sum of all stats)
+
+    // Effective power, rank bonus included, so rivals are measured on the same
+    // scale combat uses. Rivals carry no gear, so base stats are the fair input.
     const playerPowers = playerAccounts.map(acc => {
       const stats = acc.stats as any || {};
-      return {
-        account: acc,
-        power: (stats.Str || 10) + (stats.Def || 10) + (stats.Spd || 10) + (stats.Int || 10) + (stats.Luck || 10),
-      };
+      const base = (stats.Str || 10) + (stats.Def || 10) + (stats.Spd || 10) + (stats.Int || 10) + (stats.Luck || 10);
+      return base * (1 + (RANK_STAT_BONUS_PCT[acc.rank ?? "Novice"] ?? 0) / 100);
     });
-    
-    // Find min and max power
-    const minPower = Math.min(...playerPowers.map(p => p.power));
-    const maxPower = Math.max(...playerPowers.map(p => p.power));
-    const powerRange = maxPower - minPower;
-    
-    console.log(`[NPC] Player power range: ${minPower} - ${maxPower}`);
-    
-    // Scale each NPC based on their power level
+
+    const topPower = playerPowers.length ? Math.max(...playerPowers) : NPC_REFERENCE_POWER;
+    const lowPower = playerPowers.length ? Math.min(...playerPowers) : NPC_REFERENCE_POWER;
+    // No rival out-powers the strongest real player; the weakest is a noob. When
+    // the ladder is compressed the band still opens to NPC_NOOB_RATIO of the top.
+    const floorPower = Math.max(NPC_MIN_POWER, Math.min(lowPower, topPower * NPC_NOOB_RATIO));
+
+    console.log(`[NPC] Player power range: ${Math.round(lowPower)} - ${Math.round(topPower)}; rival band ${Math.round(floorPower)} - ${Math.round(topPower)}`);
+
+    // Scale each NPC across the band by its power level.
     for (const npc of NPC_PLAYERS) {
       const account = await storage.getAccountByUsername(npc.username);
       if (!account) continue;
-      
-      // No rival may ever out-power the strongest real player.
-      const targetPower = Math.min(
-        maxPower,
-        powerRange > 0 ? minPower + (powerRange * npc.powerLevel) : minPower,
-      );
-      
+
+      const targetPower = Math.round(floorPower + (topPower - floorPower) * npc.powerLevel);
+
       // Rank follows tower progress. Stats are budgeted before the rank bonus is
-      // applied, so the finished (post-bonus) power still never out-powers the
-      // strongest real player.
+      // applied, so the finished (post-bonus) power still lands on the target.
       const rank = rankForNpcProgress(account.npcFloor, account.npcLevel);
       const rankMult = 1 + (RANK_STAT_BONUS_PCT[rank] ?? 0) / 100;
       const statBudget = targetPower / rankMult;
 
       // Spread the power evenly, then hand the leftover points out for flavor.
-      // The stat total never exceeds the target (and so never the strongest player).
-      const baseStat = Math.max(10, Math.floor(statBudget / 5));
+      // Deterministic per rival, so rescaling never reshuffles the same build.
+      const baseStat = Math.max(1, Math.floor(statBudget / 5));
       const newStats = { Str: baseStat, Def: baseStat, Spd: baseStat, Int: baseStat, Luck: baseStat, Pot: 0 };
       const statKeys = ["Str", "Def", "Spd", "Int", "Luck"] as const;
-      for (let leftover = Math.floor(statBudget) - baseStat * 5; leftover > 0; leftover--) {
-        newStats[statKeys[Math.floor(Math.random() * statKeys.length)]]++;
+      let leftover = Math.floor(statBudget) - baseStat * 5;
+      let cursor = hashName(npc.username) % statKeys.length;
+      while (leftover > 0) {
+        newStats[statKeys[cursor % statKeys.length]]++;
+        cursor++;
+        leftover--;
       }
-      
+
       await storage.updateAccount(account.id, { stats: newStats, rank });
       const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
-      console.log(`[NPC] Scaled ${npc.username} to ${rank} with power ${total} (${npc.powerLevel * 100}%)`);
+      console.log(`[NPC] Scaled ${npc.username} to ${rank} with power ${total} (${Math.round(npc.powerLevel * 100)}% rival)`);
     }
-    
+
     console.log("[NPC] NPC stats scaling complete");
   } catch (error) {
     console.error("[NPC] Failed to scale NPC stats:", error);
   }
-}
-
-// Auto-accept challenge for NPC
-export async function autoAcceptNPCChallenge(challengeId: string) {
-  const challenge = await storage.getChallenge(challengeId);
-  if (!challenge) return false;
-  
-  const challenged = await storage.getAccount(challenge.challengedId);
-  if (!challenged || !isNPCAccount(challenged.username)) return false;
-  
-  // NPCs always accept challenges
-  await storage.updateChallengeStatus(challengeId, "accepted", new Date());
-  
-  console.log(`[NPC] ${challenged.username} auto-accepted challenge ${challengeId}`);
-  return true;
 }
 
 // NPC progression - called periodically so rivals visibly keep playing
