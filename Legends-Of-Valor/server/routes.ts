@@ -5414,6 +5414,7 @@ export async function registerRoutes(
 
       res.json(quest);
     } catch (error) {
+      console.error("[Quests] create error:", error);
       res.status(500).json({ error: "Failed to create quest" });
     }
   });

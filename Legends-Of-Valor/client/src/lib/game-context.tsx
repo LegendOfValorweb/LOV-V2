@@ -117,6 +117,28 @@ export function GameProvider({ children }: { children: ReactNode }) {
     setIsLoading(false);
   }, []);
 
+  // A rejected session token must not leave the app half-logged-in: drop the
+  // cached account and send the player back to the login screen with a reason.
+  useEffect(() => {
+    const onUnauthorized = () => {
+      if (!localStorage.getItem(SESSION_KEY)) return;
+      localStorage.removeItem(SESSION_KEY);
+      setAccountState(null);
+      setInventory([]);
+      // Let the caller's own error toast land first, then replace it with the
+      // one message that tells the player what to do about it.
+      setTimeout(() => {
+        toast({
+          title: "Session expired",
+          description: "Please log in again.",
+          variant: "destructive",
+        });
+      }, 0);
+    };
+    window.addEventListener("lov:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("lov:unauthorized", onUnauthorized);
+  }, [toast]);
+
   const setAccount = useCallback((acc: Account | null) => {
     setAccountState(acc);
     if (acc) {

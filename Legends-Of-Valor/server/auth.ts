@@ -58,8 +58,11 @@ export async function authMiddleware(req: AuthRequest, res: Response, next: Next
     return res.status(401).json({ error: "Unauthorized", message: "Account not found" });
   }
 
-  // Duplicate login protection: check if session matches
-  if (account.currentSessionId && account.currentSessionId !== decoded.sessionId) {
+  // Duplicate login protection: one active session per player account. Admins are
+  // exempt — they routinely run the control panel and the game from more than one
+  // device, and a second login must not lock the panel out of its own actions.
+  // The token is still a signed, unexpired JWT for that admin either way.
+  if (account.role !== "admin" && account.currentSessionId && account.currentSessionId !== decoded.sessionId) {
     res.clearCookie(COOKIE_NAME);
     return res.status(401).json({ error: "Session expired", message: "You have been logged in from another device" });
   }

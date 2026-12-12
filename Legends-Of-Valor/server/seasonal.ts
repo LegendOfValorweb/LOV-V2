@@ -389,6 +389,10 @@ export function registerSeasonalRoutes(
         bossHp: krampusMaxHp(1),
         bossMaxHp: krampusMaxHp(1),
       });
+      // Turning the festival on switches the world to the winter theme, as the
+      // admin card promises, so the change is visible immediately.
+      await writeSetting(THEME_KEY, { theme: "christmas" });
+      broadcastToAllPlayers("mapTheme", { theme: "christmas" });
       broadcastToAllPlayers("christmasStarted", { endsAt: endsAt.toISOString() });
       res.json({ success: true, endsAt: endsAt.toISOString() });
     } catch {
@@ -400,6 +404,12 @@ export function registerSeasonalRoutes(
     try {
       const state = await getChristmasState();
       await writeSetting(CHRISTMAS_KEY, { ...state, active: false });
+      // Restore the classic map only if the festival's winter theme is still up.
+      const storedTheme = await readSetting<{ theme?: string }>(THEME_KEY);
+      if (storedTheme?.theme === "christmas") {
+        await writeSetting(THEME_KEY, { theme: DEFAULT_MAP_THEME });
+        broadcastToAllPlayers("mapTheme", { theme: DEFAULT_MAP_THEME });
+      }
       res.json({ success: true });
     } catch {
       res.status(500).json({ error: "Failed to end the Winter Festival" });

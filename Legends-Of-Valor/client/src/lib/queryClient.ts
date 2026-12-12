@@ -21,9 +21,22 @@ export function getAuthHeaders(): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+// A 401 on a request that carried a session means the stored token is no longer
+// accepted (expired, or replaced by a login elsewhere). Clear it and let the app
+// drop back to the login screen, instead of leaving every action failing silently.
+function handleUnauthorized(status: number, body: string): void {
+  if (status !== 401) return;
+  if (!/invalid token|session expired|no token provided/i.test(body)) return;
+  clearStoredToken();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("lov:unauthorized"));
+  }
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     const text = (await res.text()) || res.statusText;
+    handleUnauthorized(res.status, text);
     throw new Error(`${res.status}: ${text}`);
   }
 }
