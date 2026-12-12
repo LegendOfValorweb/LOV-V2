@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { Swords, Package, ShoppingBag, LogOut, Calendar, Check, X, Clock, Trophy, User, ArrowLeft, Heart, Target, ScrollText, ArrowLeftRight, Map, Skull } from "lucide-react";
+import { Swords, Package, ShoppingBag, LogOut, Calendar, Check, X, Clock, Trophy, ArrowLeft, Heart, Target, ScrollText, ArrowLeftRight, Map, Skull } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   Dialog,
@@ -18,6 +18,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import CombatUI from "@/components/combat-ui";
+import ChallengeDiscovery from "@/components/challenge-discovery";
 
 interface ChallengeWithNames extends Challenge {
   challengerName: string;
@@ -35,6 +36,7 @@ interface ChallengePlayer {
   wins: number;
   losses: number;
   isOnline: boolean;
+  power?: number;
   pvpWins?: number;
   pvpLosses?: number;
   // Rivals carry a challenge style so encounters read like distinct players.
@@ -49,6 +51,7 @@ export default function Challenges() {
   const { account, logout } = useGame();
   const { toast } = useToast();
   const [challengeDialogOpen, setChallengeDialogOpen] = useState(false);
+  const [sendingId, setSendingId] = useState<string | null>(null);
 
   const { data: challenges = [], isLoading: challengesLoading } = useQuery<ChallengeWithNames[]>({
     queryKey: ["/api/challenges", account?.id],
@@ -72,6 +75,22 @@ export default function Challenges() {
   const otherPlayers = useMemo(() => {
     return allPlayers.filter(p => p.id !== account?.id);
   }, [allPlayers, account?.id]);
+
+  // Guildmates get their own tab so friends in arms are one tap away.
+  const { data: myGuild } = useQuery<{ id: string; name: string; members: { accountId: string }[] } | null>({
+    queryKey: ["/api/accounts", account?.id, "guild"],
+    enabled: !!account?.id,
+  });
+
+  const guildMemberIds = useMemo(
+    () => (myGuild?.members ?? []).map(m => m.accountId).filter(id => id !== account?.id),
+    [myGuild, account?.id],
+  );
+
+  const myPower = useMemo(
+    () => allPlayers.find(p => p.id === account?.id)?.power ?? 0,
+    [allPlayers, account?.id],
+  );
 
   const [bountyTarget, setBountyTarget] = useState("");
   const [bountyGold, setBountyGold] = useState(500);
@@ -138,9 +157,34 @@ export default function Challenges() {
   const activeChallenges = challenges.filter(c => c.status === "accepted");
   const completedChallenges = challenges.filter(c => c.status === "completed");
 
-  const handleChallenge = async (targetId: string) => {
-    if (!account) return;
+  // Players already waiting on an answer are shown as Pending, not re-challenged.
+  const pendingOpponentIds = useMemo(() => {
+    const ids = new Set<string>();
+    challenges.filter(c => c.status === "pending").forEach(c => {
+      if (c.challengerId === account?.id) ids.add(c.challengedId);
+      else if (c.challengedId === account?.id) ids.add(c.challengerId);
+    });
+    return Array.from(ids);
+  }, [challenges, account?.id]);
 
+  // Past opponents, newest first, for the Recent tab and rematches.
+  const recentOpponentIds = useMemo(() => {
+    const seen: string[] = [];
+    [...challenges]
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      .forEach(c => {
+        const opponent = c.challengerId === account?.id ? c.challengedId : c.challengerId;
+        if (opponent && opponent !== account?.id && !seen.includes(opponent)) {
+          seen.push(opponent);
+        }
+      });
+    return seen.slice(0, 12);
+  }, [challenges, account?.id]);
+
+  const handleChallenge = async (targetId: string) => {
+    if (!account || sendingId) return;
+
+    setSendingId(targetId);
     try {
       await apiRequest("POST", "/api/challenges", {
         challengerId: account.id,
@@ -149,11 +193,10 @@ export default function Challenges() {
 
       toast({
         title: "Challenge Sent!",
-        description: "Your challenge has been sent to the player.",
+        description: "It stays pending if you leave — check back in Pending Challenges.",
       });
 
       queryClient.invalidateQueries({ queryKey: ["/api/challenges", account.id] });
-      setChallengeDialogOpen(false);
     } catch (error: any) {
       let description = "Could not send the challenge.";
       const raw = String(error?.message ?? "");
@@ -165,6 +208,10 @@ export default function Challenges() {
         description,
         variant: "destructive",
       });
+      // A rejected duplicate still means the offer exists — refresh the lists.
+      queryClient.invalidateQueries({ queryKey: ["/api/challenges", account.id] });
+    } finally {
+      setSendingId(null);
     }
   };
 
@@ -368,55 +415,23 @@ export default function Challenges() {
                     New Challenge
                   </Button>
                 </DialogTrigger>
-                <DialogContent>
+                <DialogContent className="max-w-lg w-[calc(100vw-1.5rem)]">
                   <DialogHeader>
-                    <DialogTitle>Challenge a Player</DialogTitle>
+                    <DialogTitle>Find an Opponent</DialogTitle>
                   </DialogHeader>
-                  <div className="space-y-2 max-h-80 overflow-y-auto">
-                    {otherPlayers.length === 0 ? (
-                      <p className="text-muted-foreground text-center py-4">No other players available</p>
-                    ) : (
-                      otherPlayers.map((player) => (
-                        <div
-                          key={player.id}
-                          className="flex items-center justify-between p-3 rounded-lg border border-border"
-                        >
-                          <div className="flex items-center gap-3">
-                            <User className="w-5 h-5 text-muted-foreground" />
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`w-2 h-2 rounded-full ${player.isOnline ? "bg-green-500" : "bg-muted-foreground/40"}`}
-                                  title={player.isOnline ? "Online" : "Offline"}
-                                />
-                                <p className="font-medium">{player.username}</p>
-                                {player.isNpc && player.npcTitle && (
-                                  <Badge variant="outline" className="text-[10px] border-rose-400/50 text-rose-300">
-                                    {player.npcTitle}
-                                  </Badge>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground">
-                                {player.pvpWins ?? 0}W - {player.pvpLosses ?? 0}L
-                              </p>
-                              {player.isNpc && player.npcTaunt && (
-                                <p className="text-[10px] italic text-muted-foreground/80">“{player.npcTaunt}”</p>
-                              )}
-                            </div>
-                          </div>
-                          <Button
-                            size="sm"
-                            onClick={() => handleChallenge(player.id)}
-                            disabled={player.isNpc && !player.isOnline}
-                            data-testid={`button-challenge-${player.id}`}
-                          >
-                            <Swords className="w-4 h-4 mr-1" />
-                            {player.isNpc && !player.isOnline ? "Offline" : "Challenge"}
-                          </Button>
-                        </div>
-                      ))
-                    )}
-                  </div>
+                  {otherPlayers.length === 0 ? (
+                    <p className="text-muted-foreground text-center py-4">No other players available</p>
+                  ) : (
+                    <ChallengeDiscovery
+                      players={otherPlayers}
+                      myPower={myPower}
+                      recentIds={recentOpponentIds}
+                      guildMemberIds={guildMemberIds}
+                      pendingIds={pendingOpponentIds}
+                      sendingId={sendingId}
+                      onChallenge={handleChallenge}
+                    />
+                  )}
                 </DialogContent>
               </Dialog>
               <Button
@@ -506,8 +521,11 @@ export default function Challenges() {
               <section>
                 <h2 className="font-serif text-lg font-bold text-foreground mb-4 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-muted-foreground" />
-                  Sent Challenges ({pendingSent.length})
+                  Pending Challenges — Sent ({pendingSent.length})
                 </h2>
+                <p className="text-xs text-muted-foreground -mt-2 mb-3">
+                  Offers wait here even if you leave the screen.
+                </p>
                 <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                   {pendingSent.map((challenge) => (
                     <Card key={challenge.id}>
@@ -579,6 +597,10 @@ export default function Challenges() {
                     const opponent = challenge.challengerId === account.id
                       ? challenge.challengedName
                       : challenge.challengerName;
+                    const opponentId = challenge.challengerId === account.id
+                      ? challenge.challengedId
+                      : challenge.challengerId;
+                    const rematchPending = pendingOpponentIds.includes(opponentId);
                     return (
                       <Card key={challenge.id} className={isWinner ? "border-green-500/50" : "border-red-500/50"}>
                         <CardHeader className="pb-2">
@@ -596,6 +618,17 @@ export default function Challenges() {
                           <p className="text-xs text-muted-foreground mt-1">
                             Completed: {challenge.completedAt ? new Date(challenge.completedAt).toLocaleDateString() : "N/A"}
                           </p>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="mt-3"
+                            onClick={() => handleChallenge(opponentId)}
+                            disabled={rematchPending || sendingId === opponentId}
+                            data-testid={`button-rematch-${challenge.id}`}
+                          >
+                            <Swords className="w-4 h-4 mr-1" />
+                            {rematchPending ? "Pending" : "Rematch"}
+                          </Button>
                         </CardContent>
                       </Card>
                     );

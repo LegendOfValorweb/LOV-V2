@@ -2671,6 +2671,18 @@ export async function registerRoutes(
         return res.status(404).json({ error: "Player not found" });
       }
 
+      // One open offer per pair: never stack duplicate pending challenges.
+      const existing = await storage.getChallengesForPlayer(challengerId);
+      const alreadyPending = existing.some(c =>
+        c.status === "pending" &&
+        (c.challengerId === challengedId || c.challengedId === challengedId),
+      );
+      if (alreadyPending) {
+        return res.status(409).json({
+          error: `There is already a pending challenge with ${challenged.username}.`,
+        });
+      }
+
       if (challenger.ghostState || challenger.isDead) {
         return res.status(403).json({ error: "You are in Ghost State and cannot initiate PvP. Respawn first." });
       }
@@ -6381,9 +6393,9 @@ export async function registerRoutes(
     try {
       const allAccounts = await storage.getAllAccounts();
       const { getNpcProfile, isNpcOnline } = await import("./npc-accounts");
-      const players = allAccounts
+      const players = await Promise.all(allAccounts
         .filter(a => a.role === "player")
-        .map(a => {
+        .map(async a => {
           const profile = getNpcProfile(a.username);
           return {
             id: a.id,
@@ -6394,6 +6406,8 @@ export async function registerRoutes(
             losses: a.losses,
             pvpWins: a.pvpWins,
             pvpLosses: a.pvpLosses,
+            // Matching power lets the challenge screen suggest fair fights.
+            power: await calculatePlayerStrength(a.id),
             isOnline: profile.isNpc ? isNpcOnline(a.username) : activeSessions.has(a.id),
             // Rivals carry a challenge style so the roster reads like real players.
             isNpc: profile.isNpc,
@@ -6401,7 +6415,7 @@ export async function registerRoutes(
             npcTitle: profile.isNpc ? profile.title : null,
             npcTaunt: profile.isNpc ? profile.taunt : null,
           };
-        });
+        }));
       res.json(players);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch players" });
