@@ -2676,7 +2676,7 @@ export async function registerRoutes(
       }
 
       // Check NPC challenge rate limit
-      const { isNPCAccount, autoAcceptNPCChallenge } = await import("./npc-accounts");
+      const { isNPCAccount } = await import("./npc-accounts");
       const isNPC = isNPCAccount(challenged.username);
       
       if (isNPC) {
@@ -2701,12 +2701,27 @@ export async function registerRoutes(
         message: `${challenger.username} has challenged you!`,
       });
       
-      // Auto-accept if challenged player is an NPC
+      // A rival answers for itself: it takes a duel worth taking and turns down
+      // the rest instead of accepting everything on the spot.
+      let npcResponse: { status: "accepted" | "declined"; npcName: string; line: string } | null = null;
       if (isNPC) {
-        await autoAcceptNPCChallenge(challenge.id);
+        const { npcAnswerChallenge } = await import("./npc-decisions");
+        npcResponse = await npcAnswerChallenge(challenge.id);
+        if (npcResponse) {
+          broadcastToPlayer(
+            challengerId,
+            npcResponse.status === "accepted" ? "challengeAccepted" : "challengeDeclined",
+            {
+              challengeId: challenge.id,
+              opponentName: npcResponse.npcName,
+              message: `${npcResponse.npcName}: "${npcResponse.line}"`,
+            },
+          );
+        }
       }
 
-      res.status(201).json(challenge);
+      const resolved = npcResponse ? await storage.getChallenge(challenge.id) : challenge;
+      res.status(201).json({ ...(resolved ?? challenge), npcResponse });
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: "Invalid challenge data", details: error.errors });
@@ -5856,9 +5871,17 @@ export async function registerRoutes(
         return res.status(400).json({ error: `Guild is full (max ${memberCap} members)` });
       }
 
-      // Check if player already in a guild
+      const invitee = await storage.getAccount(accountId);
+      if (!invitee) {
+        return res.status(404).json({ error: "Player not found" });
+      }
+      const { isNPCAccount } = await import("./npc-accounts");
+      const inviteeIsNPC = isNPCAccount(invitee.username);
+
+      // Real players who already have a guild cannot be poached. A rival in a
+      // rival guild can be, and decides for itself whether to leave.
       const existingMembership = await storage.getGuildMember(accountId);
-      if (existingMembership) {
+      if (existingMembership && !inviteeIsNPC) {
         return res.status(400).json({ error: "Player is already in a guild" });
       }
 
@@ -5875,10 +5898,24 @@ export async function registerRoutes(
         invitedBy,
       });
 
-      const account = await storage.getAccount(accountId);
       broadcastToPlayer(accountId, "guildInvite", { guild, invite });
 
-      res.json(invite);
+      // An invited rival answers right away rather than letting the offer sit.
+      let npcResponse: { status: "accepted" | "declined"; npcName: string; line: string } | null = null;
+      if (inviteeIsNPC) {
+        const { npcAnswerGuildInvite } = await import("./npc-decisions");
+        npcResponse = await npcAnswerGuildInvite(invite.id);
+        if (npcResponse) {
+          broadcastToPlayer(invitedBy, "guildInviteAnswer", {
+            guildId: guild.id,
+            inviteeName: npcResponse.npcName,
+            status: npcResponse.status,
+            message: `${npcResponse.npcName}: "${npcResponse.line}"`,
+          });
+        }
+      }
+
+      res.json({ ...invite, npcResponse });
     } catch (error) {
       res.status(500).json({ error: "Failed to send invite" });
     }
@@ -6330,20 +6367,47 @@ export async function registerRoutes(
     try {
       const allAccounts = await storage.getAllAccounts();
       const players = allAccounts.filter(a => a.role === "player");
-      
-      const available = [];
+      const { isNPCAccount } = await import("./npc-accounts");
+      const guilds = await storage.getAllGuilds();
+      const accountsById = new Map(allAccounts.map(a => [a.id, a]));
+      // Guilds run by a rival are fair game to recruit from; a guild a player
+      // already brought a rival into is not.
+      const rivalGuildIds = new Set(
+        guilds
+          .filter(g => {
+            const master = accountsById.get(g.masterId);
+            return master ? isNPCAccount(master.username) : false;
+          })
+          .map(g => g.id),
+      );
+      const rivalGuildMasters = new Set(guilds.map(g => g.masterId));
+
+      const available: { id: string; username: string; rank: string | null; isOnline: boolean; isNpc: boolean }[] = [];
       for (const player of players) {
+        const isNpc = isNPCAccount(player.username);
         const membership = await storage.getGuildMember(player.id);
-        if (!membership) {
-          available.push({
-            id: player.id,
-            username: player.username,
-            rank: player.rank,
-            isOnline: activeSessions.has(player.id),
-          });
+
+        if (isNpc) {
+          // A rival that runs its own guild never leaves it, and one already
+          // recruited by a player is off the market.
+          if (rivalGuildMasters.has(player.id)) continue;
+          if (membership && !rivalGuildIds.has(membership.guildId)) continue;
+        } else if (membership) {
+          continue;
         }
+
+        available.push({
+          id: player.id,
+          username: player.username,
+          rank: player.rank,
+          isOnline: activeSessions.has(player.id),
+          isNpc,
+        });
       }
-      
+
+      // Real players first, then the rivals a guild can try to poach.
+      available.sort((a, b) => Number(a.isNpc) - Number(b.isNpc));
+
       res.json(available);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch players" });
@@ -9140,7 +9204,7 @@ export async function registerRoutes(
 
   // ==================== AI CHAT SYSTEM ====================
   const { chatWithGameAI, getPlayerStoryline, getPendingAdminRequests, resolveAdminRequest, generateWelcomeIntro, setGuidePersonality, getTutorialContent, getStoryAct } = await import("./game-ai");
-  const { initializeNPCAccounts, autoAcceptNPCChallenge, isNPCAccount, startNPCProgressionLoop } = await import("./npc-accounts");
+  const { initializeNPCAccounts, isNPCAccount, startNPCProgressionLoop } = await import("./npc-accounts");
   
   // Initialize NPC accounts on startup
   initializeNPCAccounts().catch(err => console.error("Failed to initialize NPCs:", err));

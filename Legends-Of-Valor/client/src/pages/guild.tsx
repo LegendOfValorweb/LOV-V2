@@ -71,6 +71,7 @@ interface AvailablePlayer {
   username: string;
   rank: string;
   isOnline: boolean;
+  isNpc?: boolean;
 }
 
 interface GuildInvite {
@@ -213,6 +214,7 @@ export default function GuildPage() {
   const [chatMessage, setChatMessage] = useState("");
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
+  const [inviteSearch, setInviteSearch] = useState("");
   const [distributeDialogOpen, setDistributeDialogOpen] = useState(false);
   const [distributions, setDistributions] = useState<Record<string, { gold: number; rubies: number; soulShards: number; focusedShards: number }>>({});
   const [battleDialogOpen, setBattleDialogOpen] = useState(false);
@@ -332,9 +334,22 @@ export default function GuildPage() {
       });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/players/available-for-guild"] });
-      toast({ title: "Invite sent!" });
+      // A rival answers the invite on the spot; a real player gets the offer.
+      const npcAnswer = data?.npcResponse;
+      if (npcAnswer) {
+        queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "guild"] });
+        toast({
+          title: npcAnswer.status === "accepted"
+            ? `${npcAnswer.npcName} joined the guild!`
+            : `${npcAnswer.npcName} declined`,
+          description: npcAnswer.line,
+          variant: npcAnswer.status === "accepted" ? undefined : "destructive",
+        });
+      } else {
+        toast({ title: "Invite sent!" });
+      }
     },
     onError: (error: any) => {
       toast({ title: "Error", description: error.message || "Failed to send invite", variant: "destructive" });
@@ -1086,11 +1101,23 @@ export default function GuildPage() {
                         <DialogHeader>
                           <DialogTitle>Invite Player</DialogTitle>
                         </DialogHeader>
+                        <Input
+                          placeholder="Search players and rivals..."
+                          value={inviteSearch}
+                          onChange={(e) => setInviteSearch(e.target.value)}
+                          data-testid="input-invite-search"
+                        />
                         <div className="max-h-60 overflow-y-auto space-y-2">
-                          {availablePlayers.length === 0 ? (
+                          {availablePlayers.filter((player) =>
+                            player.username.toLowerCase().includes(inviteSearch.trim().toLowerCase()),
+                          ).length === 0 ? (
                             <p className="text-muted-foreground text-center py-4">No available players</p>
                           ) : (
-                            availablePlayers.map((player) => (
+                            availablePlayers
+                              .filter((player) =>
+                                player.username.toLowerCase().includes(inviteSearch.trim().toLowerCase()),
+                              )
+                              .map((player) => (
                               <div
                                 key={player.id}
                                 className="flex items-center justify-between p-3 rounded-lg border"
@@ -1101,6 +1128,7 @@ export default function GuildPage() {
                                     <span className="w-2 h-2 rounded-full bg-green-500" />
                                   )}
                                   <Badge variant="outline">{player.rank}</Badge>
+                                  {player.isNpc && <Badge variant="secondary">Rival</Badge>}
                                 </div>
                                 <Button
                                   size="sm"

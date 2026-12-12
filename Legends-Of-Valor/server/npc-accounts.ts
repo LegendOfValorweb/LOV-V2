@@ -1,6 +1,6 @@
 import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts, leaderboardCache, playerRanks } from "@shared/schema";
+import { accounts, leaderboardCache, playerRanks, type Guild } from "@shared/schema";
 import { expectedRankIndex } from "@shared/balance";
 import { RANK_STAT_BONUS_PCT } from "@shared/power-calc";
 import { eq } from "drizzle-orm";
@@ -241,9 +241,11 @@ async function removeStaleNPCDuplicates(): Promise<void> {
 // Place the roster into small rival guilds (max NPC_GUILD_SIZE each).
 async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
   const byName = new Map((await storage.getAllGuilds()).map(g => [g.name, g]));
-  const plannedGuildIds = new Set<string>();
   let changed = 0;
 
+  // Resolve every rival guild first, so placing members can tell a rival guild
+  // from a player guild.
+  const planned: { guild: Guild; roster: string[] }[] = [];
   for (let i = 0; i < npcAccountIds.length; i += NPC_GUILD_SIZE) {
     const roster = npcAccountIds.slice(i, i + NPC_GUILD_SIZE);
     const name = NPC_GUILD_NAMES[Math.floor(i / NPC_GUILD_SIZE)];
@@ -256,8 +258,11 @@ async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
       changed++;
       console.log(`[NPC] Created NPC guild: ${name}`);
     }
-    plannedGuildIds.add(guild.id);
+    planned.push({ guild, roster });
+  }
+  const plannedGuildIds = new Set(planned.map(p => p.guild.id));
 
+  for (const { guild, roster } of planned) {
     const members = new Set((await storage.getGuildMembers(guild.id)).map(m => m.accountId));
     for (const id of roster) {
       if (id === guild.masterId) {
@@ -269,17 +274,22 @@ async function syncNPCGuilds(npcAccountIds: string[]): Promise<void> {
         continue;
       }
       if (members.has(id)) continue;
+
+      // A rival a player recruited into their guild stays there.
+      const membership = await storage.getGuildMember(id);
+      if (membership && !plannedGuildIds.has(membership.guildId)) continue;
+
       // An account can only hold one guild row, so leave the old guild first.
-      await storage.removeGuildMember(id);
+      if (membership) await storage.removeGuildMember(id);
       await storage.addGuildMember({ guildId: guild.id, accountId: id });
       changed++;
     }
   }
 
-  // NPCs left in a guild outside the plan (e.g. the old single NPC guild) leave it.
+  // NPCs left in an old rival guild leave it; recruited rivals stay put.
   const npcIds = new Set(npcAccountIds);
   for (const guild of Array.from(byName.values())) {
-    if (plannedGuildIds.has(guild.id)) continue;
+    if (plannedGuildIds.has(guild.id) || !npcIds.has(guild.masterId)) continue;
     for (const member of await storage.getGuildMembers(guild.id)) {
       if (npcIds.has(member.accountId)) {
         await storage.removeGuildMember(member.accountId);
@@ -420,21 +430,6 @@ export async function scaleNPCStats() {
   } catch (error) {
     console.error("[NPC] Failed to scale NPC stats:", error);
   }
-}
-
-// Auto-accept challenge for NPC
-export async function autoAcceptNPCChallenge(challengeId: string) {
-  const challenge = await storage.getChallenge(challengeId);
-  if (!challenge) return false;
-  
-  const challenged = await storage.getAccount(challenge.challengedId);
-  if (!challenged || !isNPCAccount(challenged.username)) return false;
-  
-  // NPCs always accept challenges
-  await storage.updateChallengeStatus(challengeId, "accepted", new Date());
-  
-  console.log(`[NPC] ${challenged.username} auto-accepted challenge ${challengeId}`);
-  return true;
 }
 
 // NPC progression - called periodically so rivals visibly keep playing

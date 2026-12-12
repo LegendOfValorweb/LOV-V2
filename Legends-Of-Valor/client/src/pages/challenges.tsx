@@ -140,15 +140,26 @@ export default function Challenges() {
     if (!account) return;
 
     try {
-      await apiRequest("POST", "/api/challenges", {
+      const res = await apiRequest("POST", "/api/challenges", {
         challengerId: account.id,
         challengedId: targetId,
       });
+      const sent = await res.json().catch(() => null);
+      // A rival answers on the spot; a real player gets the offer.
+      const npcAnswer = sent?.npcResponse;
 
-      toast({
-        title: "Challenge Sent!",
-        description: "Your challenge has been sent to the player.",
-      });
+      if (npcAnswer) {
+        toast({
+          title: `${npcAnswer.npcName} ${npcAnswer.status === "accepted" ? "accepts!" : "declines"}`,
+          description: npcAnswer.line,
+          variant: npcAnswer.status === "declined" ? "destructive" : undefined,
+        });
+      } else {
+        toast({
+          title: "Challenge Sent!",
+          description: "Your challenge has been sent to the player.",
+        });
+      }
 
       queryClient.invalidateQueries({ queryKey: ["/api/challenges", account.id] });
       setChallengeDialogOpen(false);
