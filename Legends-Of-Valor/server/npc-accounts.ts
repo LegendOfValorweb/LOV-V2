@@ -1,7 +1,7 @@
 import { storage, evictAccountCache } from "./storage";
 import { db } from "./db";
-import { accounts, leaderboardCache, playerRanks, type Guild, type PlayerRank } from "@shared/schema";
-import { expectedRankIndex } from "@shared/balance";
+import { accounts, leaderboardCache, playerRanks, type Account, type Guild, type PlayerRank } from "@shared/schema";
+import { LEVELS_PER_FLOOR, playerLevel, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
 import { RANK_STAT_BONUS_PCT } from "@shared/power-calc";
 import { eq } from "drizzle-orm";
 import bcrypt from "bcryptjs";
@@ -372,56 +372,91 @@ export async function initializeNPCAccounts() {
   return { npcAccountIds };
 }
 
-// A rival's rank follows its tower progress, on the same curve the game uses
-// for players and for tower guardians, so AI accounts rank up as they climb
-// instead of sitting on Novice forever.
-function rankForNpcProgress(floor: number, level: number): PlayerRank {
-  const globalLevel = (Math.max(1, floor) - 1) * 100 + Math.max(1, level);
-  return playerRanks[expectedRankIndex(globalLevel)];
+// ─── Rival ladder band ────────────────────────────────────────────────────────
+// Rivals live inside the real players' ladder: the strongest rival is exactly as
+// strong as the strongest real player (never stronger) and the weakest is as weak
+// as the weakest real player. Power AND tower progress are spread over that same
+// band, so a rival can never out-climb or out-power the players it rivals.
+const NPC_REFERENCE_POWER = 50; // 5 stats × 10 — the level-1 reference player
+const NPC_MAX_FLOOR = 25;       // rivals stay beatable even on a deep player ladder
+
+interface LadderBand {
+  minPower: number;
+  maxPower: number;
+  minLevel: number;
+  maxLevel: number;
+  maxRankIndex: number;
 }
 
-// The rival ladder spans from a farmable noob to the strongest real player, so
-// there is always someone worth fighting and someone who can still win. The band
-// is anchored to the live player ladder, but it opens up even when every player
-// happens to hold the same power (a fresh server), instead of collapsing the
-// whole roster onto one identical stat block.
-const NPC_NOOB_RATIO = 0.35;    // weakest rival: a genuine noob
-const NPC_MIN_POWER = 15;       // never scale a rival below a token threat
-const NPC_REFERENCE_POWER = 50; // 5 stats × 10 — the level-1 reference player
+/** Power a rival is measured against: base stats plus the rank bonus combat adds. */
+function effectivePower(account: Account): number {
+  const stats = (account.stats as any) || {};
+  const base = (stats.Str || 0) + (stats.Def || 0) + (stats.Spd || 0) + (stats.Int || 0) + (stats.Luck || 0);
+  return base * (1 + (RANK_STAT_BONUS_PCT[account.rank ?? "Novice"] ?? 0) / 100);
+}
 
-// Scale NPC stats to match player power range
+/** The real players' power and tower-progress range. Rivals are anchored to it. */
+async function playerLadderBand(): Promise<LadderBand> {
+  const allAccounts = await storage.getAllAccounts();
+  const players = allAccounts.filter(acc => !isNPCAccount(acc.username) && acc.role === "player");
+
+  // Fresh server: nobody has progressed yet, so every rival is a fresh recruit too.
+  if (players.length === 0) {
+    return { minPower: NPC_REFERENCE_POWER, maxPower: NPC_REFERENCE_POWER, minLevel: 1, maxLevel: 1, maxRankIndex: 0 };
+  }
+
+  const powers = players.map(effectivePower);
+  const levels = players.map(playerLevel);
+  return {
+    minPower: Math.max(1, Math.min(...powers)),
+    maxPower: Math.max(1, Math.max(...powers)),
+    minLevel: Math.max(1, Math.min(...levels)),
+    maxLevel: Math.max(1, Math.max(...levels)),
+    // No rival out-ranks the best real player on the server.
+    maxRankIndex: Math.max(...players.map(acc => Math.max(0, playerRanks.indexOf(acc.rank as PlayerRank)))),
+  };
+}
+
+/** Point inside a min..max band, by a rival's 0..1 power level. */
+function bandPoint(min: number, max: number, share: number): number {
+  return Math.round(min + (max - min) * share);
+}
+
+/**
+ * A rival's rank follows the same ladder real players climb: every step needs
+ * both its win count and its tower floor, so a rival cannot rank up on tower
+ * progress alone, and it cannot skip a step it has not earned. Rivals also stop
+ * at the best real player's rank, so none of them ever stands above the server.
+ */
+function rankForRival(wins: number, floor: number, maxRankIndex: number): PlayerRank {
+  let index = 0;
+  for (let i = 1; i < playerRanks.length && i <= maxRankIndex; i++) {
+    if (wins < (RANK_WINS_REQUIRED[i] ?? 0) || floor < (RANK_FLOOR_REQUIRED[i] ?? 1)) break;
+    index = i;
+  }
+  return playerRanks[index];
+}
+
+// Scale NPC stats to match the real players' power range
 export async function scaleNPCStats() {
   try {
-    // Get all non-NPC player accounts
-    const allAccounts = await storage.getAllAccounts();
-    const playerAccounts = allAccounts.filter(acc => !isNPCAccount(acc.username) && acc.role !== "admin");
-
-    // Effective power, rank bonus included, so rivals are measured on the same
-    // scale combat uses. Rivals carry no gear, so base stats are the fair input.
-    const playerPowers = playerAccounts.map(acc => {
-      const stats = acc.stats as any || {};
-      const base = (stats.Str || 10) + (stats.Def || 10) + (stats.Spd || 10) + (stats.Int || 10) + (stats.Luck || 10);
-      return base * (1 + (RANK_STAT_BONUS_PCT[acc.rank ?? "Novice"] ?? 0) / 100);
-    });
-
-    const topPower = playerPowers.length ? Math.max(...playerPowers) : NPC_REFERENCE_POWER;
-    const lowPower = playerPowers.length ? Math.min(...playerPowers) : NPC_REFERENCE_POWER;
-    // No rival out-powers the strongest real player; the weakest is a noob. When
-    // the ladder is compressed the band still opens to NPC_NOOB_RATIO of the top.
-    const floorPower = Math.max(NPC_MIN_POWER, Math.min(lowPower, topPower * NPC_NOOB_RATIO));
-
-    console.log(`[NPC] Player power range: ${Math.round(lowPower)} - ${Math.round(topPower)}; rival band ${Math.round(floorPower)} - ${Math.round(topPower)}`);
+    const band = await playerLadderBand();
+    let changed = false;
+    console.log(`[NPC] Player power range: ${Math.round(band.minPower)} - ${Math.round(band.maxPower)}; rivals spread across that same band`);
 
     // Scale each NPC across the band by its power level.
     for (const npc of NPC_PLAYERS) {
       const account = await storage.getAccountByUsername(npc.username);
       if (!account) continue;
 
-      const targetPower = Math.round(floorPower + (topPower - floorPower) * npc.powerLevel);
+      // No rival out-powers the strongest real player, and the weakest rival is
+      // only as strong as the weakest real player.
+      const targetPower = bandPoint(band.minPower, band.maxPower, npc.powerLevel);
 
-      // Rank follows tower progress. Stats are budgeted before the rank bonus is
-      // applied, so the finished (post-bonus) power still lands on the target.
-      const rank = rankForNpcProgress(account.npcFloor, account.npcLevel);
+      // Rank comes from the ladder the rival has actually earned. Stats are
+      // budgeted before the rank bonus is applied, so the finished (post-bonus)
+      // power still lands on the target.
+      const rank = rankForRival(account.wins, account.npcFloor, band.maxRankIndex);
       const rankMult = 1 + (RANK_STAT_BONUS_PCT[rank] ?? 0) / 100;
       const statBudget = targetPower / rankMult;
 
@@ -438,50 +473,87 @@ export async function scaleNPCStats() {
         leftover--;
       }
 
-      await storage.updateAccount(account.id, { stats: newStats, rank });
-      const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
-      console.log(`[NPC] Scaled ${npc.username} to ${rank} with power ${total} (${Math.round(npc.powerLevel * 100)}% rival)`);
+      const currentStats = (account.stats as any) || {};
+      const unchanged = account.rank === rank && statKeys.every(key => currentStats[key] === newStats[key]);
+
+      if (!unchanged) {
+        await storage.updateAccount(account.id, { stats: newStats, rank });
+        changed = true;
+        const total = newStats.Str + newStats.Def + newStats.Spd + newStats.Int + newStats.Luck;
+        console.log(`[NPC] Scaled ${npc.username} to ${rank} with power ${total} (${Math.round(npc.powerLevel * 100)}% rival)`);
+      }
     }
 
+    // Cached boards would otherwise show the old ranks and power for a day.
+    if (changed) await db.delete(leaderboardCache);
     console.log("[NPC] NPC stats scaling complete");
   } catch (error) {
     console.error("[NPC] Failed to scale NPC stats:", error);
   }
 }
 
-// NPC progression - called periodically so rivals visibly keep playing
+// NPC progression - called periodically so rivals visibly keep playing.
+// Rivals climb the same ladder real players do, one tower step at a time, and
+// stop at their place inside the real players' band instead of lapping them.
 export async function progressNPCAccounts() {
+  const band = await playerLadderBand();
+  let changed = false;
+
   for (const npc of NPC_PLAYERS) {
     const account = await storage.getAccountByUsername(npc.username);
     if (!account) continue;
-    
-    // Rivals play most ticks: climb the tower, bank loot, win and lose fights.
-    if (Math.random() > 0.75) continue;
-    
-    let newLevel = account.npcLevel + 1;
+
+    // Where this rival belongs on the real players' ladder.
+    const targetLevel = bandPoint(band.minLevel, band.maxLevel, npc.powerLevel);
+    const currentLevel = playerLevel(account);
     let newFloor = account.npcFloor;
-    
-    if (newLevel > 100) {
-      newLevel = 1;
-      newFloor = Math.min(newFloor + 1, 50);
+    let newLevel = account.npcLevel;
+    let newWins = account.wins;
+
+    if (currentLevel > targetLevel) {
+      // The real ladder moved back (prestige or a reset), so pull the rival back
+      // down: it never stands ahead of the players it rivals.
+      newFloor = Math.floor((targetLevel - 1) / LEVELS_PER_FLOOR) + 1;
+      newLevel = ((targetLevel - 1) % LEVELS_PER_FLOOR) + 1;
+    } else if (currentLevel < targetLevel) {
+      // Rivals play most ticks, but win one tower level per tick at most, so
+      // they keep pace with real players instead of lapping them.
+      if (Math.random() > 0.6) continue;
+
+      newLevel = account.npcLevel + 1;
+      if (newLevel > LEVELS_PER_FLOOR) {
+        newLevel = 1;
+        newFloor = account.npcFloor + 1;
+      }
+      if (newFloor > NPC_MAX_FLOOR) continue;
+      newWins = account.wins + 1;
     }
-    
-    // NPCs don't progress past floor 25 to keep them beatable
-    if (newFloor > 25) continue;
-    
+
+    // A rival's record never runs ahead of the tower it actually holds: one win
+    // per tower level, exactly like a real player who keeps climbing.
+    const levelAfter = (newFloor - 1) * LEVELS_PER_FLOOR + newLevel;
+    newWins = Math.min(newWins, levelAfter);
+    // Rivals rank up on the player ladder: wins AND floor, one step at a time.
+    const rank = rankForRival(newWins, newFloor, band.maxRankIndex);
+
+    if (newFloor === account.npcFloor && newLevel === account.npcLevel
+      && newWins === account.wins && rank === account.rank) {
+      continue; // settled: at its place in the band, with a record to match
+    }
+
     await storage.updateNpcProgress(account.id, newFloor, newLevel);
     await storage.updateAccount(account.id, {
       trainingPoints: account.trainingPoints + Math.floor(Math.random() * 100) + 10,
       gold: account.gold + Math.floor(Math.random() * 500) + 50,
-      wins: account.wins + (Math.random() < 0.6 ? 1 : 0),
+      wins: newWins,
       losses: account.losses + (Math.random() < 0.25 ? 1 : 0),
-      // Rivals rank up with their tower climb, just like players do.
-      rank: rankForNpcProgress(newFloor, newLevel),
+      rank,
     });
+    changed = true;
   }
 
   // Cached boards would otherwise hide the rivals' activity for up to a day.
-  await db.delete(leaderboardCache);
+  if (changed) await db.delete(leaderboardCache);
 }
 
 // Start NPC progression loop (runs every 2 minutes)
