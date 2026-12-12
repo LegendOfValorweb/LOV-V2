@@ -36,7 +36,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Star, ChevronRight, Eye, X, CloudSun, Snowflake } from "lucide-react";
+import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Mail, Star, ChevronRight, Eye, X, CloudSun, Snowflake } from "lucide-react";
 import { ALL_SKILLS, getSkillById, type SkillDefinition } from "@shared/skills-data";
 import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
 import type { SkillAuction } from "@shared/schema";
@@ -1657,6 +1657,15 @@ export default function Admin() {
                   Admin: {account.username}
                 </p>
               </div>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => navigate("/inbox")}
+                title="Player Inbox"
+                data-testid="button-admin-inbox"
+              >
+                <Mail className="w-4 h-4" />
+              </Button>
               <Button
                 variant="outline"
                 size="icon"
