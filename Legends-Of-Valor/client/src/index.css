@@ -2080,6 +2080,37 @@
   backdrop-filter: blur(8px);
 }
 
+/* Themed map particles (snow, petals, leaves) and decorations */
+@keyframes mapParticleFall {
+  0% { transform: translate3d(0, -8vh, 0) rotate(0deg); opacity: 0; }
+  10% { opacity: 0.85; }
+  100% { transform: translate3d(var(--map-drift, 20px), 108vh, 0) rotate(360deg); opacity: 0; }
+}
+
+.map-particle {
+  position: absolute;
+  top: 0;
+  line-height: 1;
+  animation-name: mapParticleFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+@keyframes mapDecorFloat {
+  0%, 100% { transform: translateY(0) rotate(var(--map-rot, 0deg)); }
+  50% { transform: translateY(-6px) rotate(var(--map-rot, 0deg)); }
+}
+
+.map-decoration {
+  position: absolute;
+  line-height: 1;
+  animation: mapDecorFloat 6s ease-in-out infinite;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.45));
+  pointer-events: none;
+  user-select: none;
+}
+
 @keyframes landmarkFloat {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-3px); }

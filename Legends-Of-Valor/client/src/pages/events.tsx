@@ -28,6 +28,10 @@ export default function Events() {
     enabled: !!account?.id,
   });
 
+  const { data: christmas } = useQuery<{ active: boolean }>({
+    queryKey: ["/api/christmas/status"],
+  });
+
   const registeredEventIds = useMemo(() => {
     return new Set(myRegistrations.map(reg => reg.eventId));
   }, [myRegistrations]);
@@ -253,6 +257,24 @@ export default function Events() {
       </header>
 
       <main className="container mx-auto px-4 py-6">
+        {christmas?.active && (
+          <button
+            onClick={() => navigate("/christmas")}
+            className="mb-5 w-full rounded-xl border border-sky-400/40 bg-gradient-to-r from-sky-900/80 via-blue-900/70 to-slate-900/80 p-4 text-left transition-colors hover:border-sky-300/70"
+            data-testid="banner-christmas-event"
+          >
+            <div className="flex items-center gap-3">
+              <span className="text-3xl">🎄</span>
+              <span className="flex-1">
+                <span className="block font-serif font-bold text-sky-100">The Winter Festival is live</span>
+                <span className="block text-xs text-sky-200/70">
+                  Catch snowflakes, battle Krampus and claim festive gifts before the season ends.
+                </span>
+              </span>
+              <span className="text-sky-200 font-semibold text-sm shrink-0">Enter →</span>
+            </div>
+          </button>
+        )}
         {isLoading ? (
           <div className="text-center py-12 text-muted-foreground">Loading events...</div>
         ) : allEvents.length === 0 ? (

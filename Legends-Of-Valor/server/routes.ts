@@ -25,6 +25,8 @@ import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@share
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
+import { registerSeasonalRoutes } from "./seasonal";
+import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
 import { z } from "zod";
@@ -440,6 +442,9 @@ export async function registerRoutes(
     req.body.adminId = req.user.id;
     next();
   });
+
+  // Map theme + Winter Festival (Christmas) event routes
+  registerSeasonalRoutes(app, broadcastToAllPlayers);
 
   // Initialize server achievements (Honour Hall)
   initServerAchievements().catch(err => console.error("[HonourHall] Init error:", err));
@@ -5283,6 +5288,43 @@ export async function registerRoutes(
     }
   });
 
+  // Admin: Publish the curated quick-start quest chain in one click.
+  // Idempotent — quests that already exist (by title) are skipped.
+  app.post("/api/admin/quests/quick-start", async (req, res) => {
+    try {
+      const createdBy = req.body?.adminId;
+      if (!createdBy) return res.status(401).json({ error: "Admin session required" });
+
+      const existing = await storage.getAllQuests();
+      const existingTitles = new Set(existing.map((q) => q.title));
+      const created: string[] = [];
+      const skipped: string[] = [];
+
+      for (const quest of QUICK_START_QUESTS) {
+        if (existingTitles.has(quest.title)) {
+          skipped.push(quest.title);
+          continue;
+        }
+        await storage.createQuest({
+          title: quest.title,
+          description: quest.description,
+          rewards: quest.rewards,
+          createdBy,
+          status: "active",
+          recurringType: "none",
+          isQuickStart: true,
+        } as any);
+        created.push(quest.title);
+      }
+
+      broadcastToAdmins("questsCreated", { created });
+      res.json({ success: true, created, skipped });
+    } catch (error) {
+      console.error("[Quests] quick-start error:", error);
+      res.status(500).json({ error: "Failed to create quick-start quests" });
+    }
+  });
+
   // Admin: Manually trigger a recurring quest reset
   app.post("/api/admin/quests/:id/reset", async (req, res) => {
     try {
@@ -5450,14 +5492,15 @@ export async function registerRoutes(
         return res.status(404).json({ error: "Quest not found" });
       }
 
-      // Check if ANY player already accepted this quest
+      // Check if ANY player already accepted this quest.
+      // Quick-start quests are shared templates: every player gets their own copy.
       const existingAssignments = await storage.getQuestAssignmentsByQuest(questId);
-      
-      if (existingAssignments.length > 0) {
-        const isOwnAssignment = existingAssignments.some(a => a.accountId === accountId);
-        if (isOwnAssignment) {
-          return res.status(400).json({ error: "You have already accepted this quest" });
-        }
+      const isOwnAssignment = existingAssignments.some(a => a.accountId === accountId);
+
+      if (isOwnAssignment) {
+        return res.status(400).json({ error: "You have already accepted this quest" });
+      }
+      if (!(quest as any).isQuickStart && existingAssignments.length > 0) {
         return res.status(400).json({ error: "This quest has already been taken by another player" });
       }
 
@@ -5476,8 +5519,10 @@ export async function registerRoutes(
         playerName: account?.username 
       });
 
-      // Notify all players that quest is taken
-      broadcastToAllPlayers("questTaken", { questId, takenBy: account?.username });
+      // Notify all players that a single-claim quest is taken
+      if (!(quest as any).isQuickStart) {
+        broadcastToAllPlayers("questTaken", { questId, takenBy: account?.username });
+      }
 
       res.json({ ...assignment, quest });
     } catch (error) {

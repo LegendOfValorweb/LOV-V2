@@ -9,13 +9,15 @@ import {
   Trees, Gem, Fish, Shield, Flame, Map, Home, Lock,
   Package, ShoppingBag, Users, LogOut, MessageCircle,
   Crown, Coins, Heart, Target, Zap, Sparkles, Palette, Trophy,
-  Scroll, Dices, Hammer, BookOpen, Eye, Star, Globe, Gavel
+  Scroll, Dices, Hammer, BookOpen, Eye, Star, Globe, Gavel, Gift
 } from "lucide-react";
+import { MapThemeBackdrop, MapThemeDialog, THEME_ICON_OVERRIDES, useMapTheme } from "@/components/map-theme";
 import { useGame } from "@/lib/game-context";
 import { LoadingScreen } from "@/components/loading-screen";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { playerRanks } from "@shared/schema";
+import type { MapThemeId } from "@shared/map-themes";
 import {
   Dialog,
   DialogContent,
@@ -36,6 +38,8 @@ interface Zone {
   activities: string[];
   coordinates: { x: number; y: number };
   route?: string;
+  /** Only shown while this map theme is active. */
+  theme?: string;
 }
 
 const rankOrder = playerRanks as readonly string[];
@@ -353,6 +357,18 @@ const zones: Zone[] = [
     coordinates: { x: 12, y: 15 },
     route: "/cosmetics-shop",
   },
+  {
+    id: "christmas-village",
+    name: "Winter Village",
+    description: "A snowbound village where Krampus prowls. Catch snowflakes, throw snowballs, and claim festive rewards.",
+    landmark: "christmas",
+    difficulty: "easy",
+    pvpEnabled: false,
+    activities: ["Krampus Boss", "Snowflakes", "Daily Gifts", "Leaderboard"],
+    coordinates: { x: 32, y: 90 },
+    route: "/christmas",
+    theme: "christmas",
+  },
 ];
 
 const difficultyColors: Record<string, string> = {
@@ -382,9 +398,12 @@ const GATHERABLE_ZONES = new Set([
   "coastal-village", "ancient-ruins", "hell-zone"
 ]);
 
-function LandmarkIcon({ landmark, className = "" }: { landmark: string; className?: string }) {
+function LandmarkIcon({ landmark, theme, className = "" }: { landmark: string; theme?: string; className?: string }) {
   const baseClass = `w-7 h-7 ${className}`;
+  const ThemedIcon = theme ? (THEME_ICON_OVERRIDES as any)[theme]?.[landmark] : undefined;
+  if (ThemedIcon) return <ThemedIcon className={baseClass} />;
   switch (landmark) {
+    case "christmas":    return <Gift className={baseClass} />;
     case "castle":       return <Castle className={baseClass} />;
     case "city":         return <ShoppingBag className={baseClass} />;
     case "tower":        return <Zap className={baseClass} />;
@@ -448,8 +467,25 @@ export default function WorldMap() {
   const [worldBossDialog, setWorldBossDialog] = useState(false);
   const [worldBossAttacking, setWorldBossAttacking] = useState(false);
   const [worldBossResult, setWorldBossResult] = useState<any>(null);
+  const mapTheme = useMapTheme();
+  const [themeDialogOpen, setThemeDialogOpen] = useState(false);
+  const [savingTheme, setSavingTheme] = useState(false);
   const mapRef = useRef<HTMLDivElement>(null);
   const welcomeAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const handleSelectTheme = async (theme: MapThemeId) => {
+    setSavingTheme(true);
+    try {
+      await apiRequest("POST", "/api/admin/game-theme", { theme });
+      queryClient.invalidateQueries({ queryKey: ["/api/game-theme"] });
+      toast({ title: "Theme applied", description: "The world map has changed for every player." });
+      setThemeDialogOpen(false);
+    } catch {
+      toast({ title: "Could not change theme", variant: "destructive" });
+    } finally {
+      setSavingTheme(false);
+    }
+  };
 
   useEffect(() => {
     const welcomeKey = `lov_welcome_played_${account?.id}`;
@@ -742,6 +778,8 @@ export default function WorldMap() {
 
   const currentZone = zones.find(z => z.id === playerPosition);
   const playerCoords = currentZone?.coordinates || { x: 50, y: 50 };
+  // Theme-locked landmarks (e.g. the Winter Village) only appear with their theme.
+  const visibleZones = zones.filter((z) => !z.theme || z.theme === mapTheme);
 
   if (isPageLoading) {
     return <LoadingScreen message="Preparing the realm..." />;
@@ -823,6 +861,14 @@ export default function WorldMap() {
         </DialogContent>
       </Dialog>
 
+      <MapThemeDialog
+        open={themeDialogOpen}
+        onOpenChange={setThemeDialogOpen}
+        current={mapTheme}
+        onSelect={handleSelectTheme}
+        saving={savingTheme}
+      />
+
       {isTraveling && (
         <div className="absolute inset-0 z-[100] bg-black/80 flex flex-col items-center justify-center transition-opacity duration-300">
           <div className="text-center space-y-4">
@@ -843,14 +889,22 @@ export default function WorldMap() {
       )}
 
       <div className="absolute inset-0" ref={mapRef}>
-        <div 
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: "url('/maps/world_map.png')" }}
-        />
+        <MapThemeBackdrop theme={mapTheme} />
         <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/40" />
 
+        {account.role === "admin" && (
+          <button
+            onClick={() => setThemeDialogOpen(true)}
+            className="absolute top-12 right-2 z-[60] flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-black/70 px-2.5 py-1.5 text-[11px] font-bold text-amber-200 backdrop-blur-sm hover:bg-black/85"
+            data-testid="button-map-themes"
+          >
+            <Palette className="w-3.5 h-3.5" />
+            Themes
+          </button>
+        )}
+
         <svg className="absolute inset-0 w-full h-full pointer-events-none z-[5]" style={{ opacity: 0.3 }}>
-          {zones.map((zone) => {
+          {visibleZones.map((zone) => {
             if (zone.id === playerPosition) return null;
             const unlocked = isZoneUnlocked(zone, account.rank || "Novice");
             if (!unlocked) return null;
@@ -870,7 +924,7 @@ export default function WorldMap() {
           })}
         </svg>
 
-        {zones.map((zone) => {
+        {visibleZones.map((zone) => {
           const unlocked = isZoneUnlocked(zone, account.rank || "Novice");
           const isSelected = selectedZone?.id === zone.id;
           const isPlayerHere = playerPosition === zone.id;
@@ -911,7 +965,7 @@ export default function WorldMap() {
                   ${zone.difficulty === 'hell' && unlocked ? 'animate-pulse border-red-500/70' : ''}
                 `}>
                   <div className={`${isNewPlayerRecommended ? 'text-green-400 drop-shadow-[0_0_6px_rgba(74,222,128,0.8)]' : difficultyColors[zone.difficulty]} ${unlocked ? difficultyGlows[zone.difficulty] : ''}`}>
-                    <LandmarkIcon landmark={zone.landmark} />
+                    <LandmarkIcon landmark={zone.landmark} theme={mapTheme} />
                   </div>
 
                   {!unlocked && (
@@ -999,7 +1053,7 @@ export default function WorldMap() {
           <div className="rpg-panel-ornate p-4 space-y-3">
             <div className="flex items-center gap-3">
               <div className={`p-2 rounded-lg bg-black/40 ${difficultyColors[selectedZone.difficulty]}`}>
-                <LandmarkIcon landmark={selectedZone.landmark} />
+                <LandmarkIcon landmark={selectedZone.landmark} theme={mapTheme} />
               </div>
               <div className="flex-1 min-w-0">
                 <h3 className="font-serif font-bold text-amber-200 text-lg">{selectedZone.name}</h3>

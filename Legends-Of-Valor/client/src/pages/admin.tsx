@@ -38,6 +38,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Star, ChevronRight, Eye, X, CloudSun } from "lucide-react";
 import { ALL_SKILLS, getSkillById, type SkillDefinition } from "@shared/skills-data";
+import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
 import type { SkillAuction } from "@shared/schema";
 import { TierFilter } from "@/components/tier-filter";
 import { cn } from "@/lib/utils";
@@ -1257,6 +1258,24 @@ export default function Admin() {
         description: "Server error occurred.",
         variant: "destructive",
       });
+    }
+  };
+
+  const [creatingQuickStart, setCreatingQuickStart] = useState(false);
+  const handleCreateQuickStart = async () => {
+    setCreatingQuickStart(true);
+    try {
+      const res = await apiRequest("POST", "/api/admin/quests/quick-start", {});
+      const data = await res.json();
+      toast({
+        title: "Quick Start quests ready",
+        description: `${data.created.length} created, ${data.skipped.length} already existed. Every player can accept their own copy.`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/quests"] });
+    } catch {
+      toast({ title: "Failed to create quick-start quests", variant: "destructive" });
+    } finally {
+      setCreatingQuickStart(false);
     }
   };
 
@@ -2494,6 +2513,28 @@ export default function Admin() {
                 </Button>
               </div>
             </div>
+
+            <Card className="mb-4 border-amber-500/40 bg-amber-500/5">
+              <CardContent className="p-4 flex flex-col sm:flex-row gap-3 sm:items-center">
+                <div className="flex-1">
+                  <p className="font-semibold flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-amber-500" />
+                    Quick Start Quest Chain
+                  </p>
+                  <p className="text-sm text-muted-foreground">
+                    Publishes {QUICK_START_QUESTS.length} ready-made starter quests. Every player can accept their own copy — no custom quest authoring needed.
+                  </p>
+                </div>
+                <Button
+                  onClick={handleCreateQuickStart}
+                  disabled={creatingQuickStart}
+                  data-testid="button-quick-start-quests"
+                >
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  {creatingQuickStart ? "Creating..." : "Create Quick Start Quests"}
+                </Button>
+              </CardContent>
+            </Card>
 
             {questsLoading ? (
               <div className="flex items-center justify-center py-12">
