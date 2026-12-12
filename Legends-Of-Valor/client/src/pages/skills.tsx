@@ -15,7 +15,7 @@ import { ALL_SKILLS, getSkillById, type SkillDefinition, type SkillRarity } from
 import { GoldDisplay } from "@/components/gold-display";
 import { 
   Gavel, Package, LogOut, ShoppingBag, Heart, Users, Swords, Shield, 
-  Zap, Clock, Sparkles, Timer, Flame, Snowflake, Eye, Activity, 
+  Zap, Clock, Sparkles, Timer, Flame, Snowflake, Eye, 
   ArrowLeft, Trophy, ArrowLeftRight, Map, GitBranch
 } from "lucide-react";
 import {
@@ -144,11 +144,6 @@ export default function Skills() {
     queryKey: ["/api/accounts", account?.id, "skills"],
     enabled: !!account?.id,
     refetchInterval: 10000,
-  });
-
-  const { data: activities = [] } = useQuery<any[]>({
-    queryKey: ["/api/activity-feed"],
-    refetchInterval: 30000,
   });
 
   const { data: raceSkillsData, isLoading: raceSkillsLoading, refetch: refetchRaceSkills } = useQuery<any>({
@@ -330,7 +325,7 @@ export default function Skills() {
 
       <main className="container mx-auto px-4 py-6">
           <Tabs defaultValue="auction" className="space-y-6">
-            <TabsList className="flex w-full mb-6 overflow-x-auto no-scrollbar justify-start sm:grid sm:grid-cols-5">
+            <TabsList className="flex w-full mb-6 overflow-x-auto no-scrollbar justify-start sm:grid sm:grid-cols-4">
               <TabsTrigger value="auction" className="flex-1 min-w-[90px]" data-testid="tab-skills-auction">
                 <Gavel className="h-4 w-4 mr-2 shrink-0" />
                 <span className="truncate">Auction</span>
@@ -346,10 +341,6 @@ export default function Skills() {
               <TabsTrigger value="skill-tree" className="flex-1 min-w-[90px]" data-testid="tab-skills-tree">
                 <GitBranch className="h-4 w-4 mr-2 shrink-0" />
                 <span className="truncate">Skill Tree</span>
-              </TabsTrigger>
-              <TabsTrigger value="news" className="flex-1 min-w-[90px]" data-testid="tab-skills-news">
-                <Activity className="h-4 w-4 mr-2 shrink-0" />
-                <span className="truncate">News</span>
               </TabsTrigger>
             </TabsList>
 
@@ -635,51 +626,6 @@ export default function Skills() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="news" className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Activity className="h-5 w-5" /> Activity Feed
-                </CardTitle>
-                <CardDescription>
-                  Recent events and player achievements
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ScrollArea className="h-[600px]">
-                  <div className="space-y-3">
-                    {activities.length === 0 ? (
-                      <p className="text-center text-muted-foreground py-8">
-                        No recent activity
-                      </p>
-                    ) : (
-                      activities.map((activity: any) => (
-                        <div 
-                          key={activity.id}
-                          className="flex items-start gap-3 p-3 bg-muted/20 rounded-lg"
-                        >
-                          <div className="p-2 bg-primary/20 rounded">
-                            {activity.type === "bid_won" && <Trophy className="h-4 w-4 text-amber-400" />}
-                            {activity.type === "quest_completed" && <Shield className="h-4 w-4 text-green-400" />}
-                            {activity.type === "pet_acquired" && <Heart className="h-4 w-4 text-pink-400" />}
-                            {!["bid_won", "quest_completed", "pet_acquired"].includes(activity.type) && (
-                              <Activity className="h-4 w-4 text-primary" />
-                            )}
-                          </div>
-                          <div className="flex-1">
-                            <p className="text-sm">{activity.message}</p>
-                            <p className="text-xs text-muted-foreground mt-1">
-                              {new Date(activity.createdAt).toLocaleString()}
-                            </p>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </ScrollArea>
-              </CardContent>
-            </Card>
-          </TabsContent>
         </Tabs>
       </main>
 
