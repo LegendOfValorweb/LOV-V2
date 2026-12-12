@@ -11872,6 +11872,39 @@ export async function registerRoutes(
     }
   });
 
+  // Bulk reset after the Mystic Tower rank inflation: every real player goes
+  // back to Novice with a clean win/loss and PvP record. Admins and NPC
+  // accounts are left alone.
+  app.post("/api/admin/reset-ranks-pvp", async (req, res) => {
+    try {
+      const { adminId } = z.object({ adminId: z.string() }).parse(req.body);
+
+      const admin = await storage.getAccount(adminId);
+      if (!admin || admin.role !== "admin") {
+        return res.status(403).json({ error: "Admin access required" });
+      }
+
+      const updated = await db
+        .update(accounts)
+        .set({ rank: "Novice", wins: 0, losses: 0, pvpWins: 0, pvpLosses: 0 })
+        .where(eq(accounts.role, "player"))
+        .returning({ id: accounts.id });
+
+      // Evict every touched account so the next read shows the reset values.
+      updated.forEach((row) => evictAccountCache(row.id));
+
+      await storage.createActivityFeed({
+        type: "admin_reset_ranks",
+        message: `Admin reset ranks and PvP records for ${updated.length} players`,
+        metadata: { adminId, count: updated.length },
+      });
+
+      res.json({ success: true, playersReset: updated.length });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to reset ranks and PvP records" });
+    }
+  });
+
   app.post("/api/admin/set-stats", async (req, res) => {
     try {
       const schema = z.object({

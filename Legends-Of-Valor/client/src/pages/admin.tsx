@@ -893,6 +893,18 @@ export default function Admin() {
     onError: () => toast({ title: "Error", description: "Failed to send broadcast", variant: "destructive" }),
   });
 
+  const resetRanksPvpMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/reset-ranks-pvp", { adminId: account?.id });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      toast({ title: "Ranks reset", description: `${data.playersReset} players set back to Novice with cleared PvP records.` });
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts"] });
+    },
+    onError: () => toast({ title: "Error", description: "Failed to reset ranks and PvP", variant: "destructive" }),
+  });
+
   const spawnWorldBossMutation = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", "/api/admin/world-boss/spawn", { adminId: account?.id });
@@ -3561,6 +3573,32 @@ export default function Admin() {
                       </tbody>
                     </table>
                   </div>
+                </CardContent>
+              </Card>
+
+              <Card className="border-red-500/30">
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2 text-red-400">
+                    <AlertTriangle className="w-5 h-5" />
+                    Reset Ranks &amp; PvP Records
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  <p className="text-sm text-muted-foreground">
+                    Sends every player back to Novice and clears wins, losses and PvP records — use it to undo the Mystic Tower rank inflation. Admins and AI accounts are untouched.
+                  </p>
+                  <Button
+                    variant="destructive"
+                    className="w-full"
+                    disabled={resetRanksPvpMutation.isPending}
+                    onClick={() => {
+                      if (!window.confirm("Reset every player's rank to Novice and clear all wins, losses and PvP records? This cannot be undone.")) return;
+                      resetRanksPvpMutation.mutate();
+                    }}
+                  >
+                    <RefreshCw className="w-4 h-4 mr-2" />
+                    {resetRanksPvpMutation.isPending ? "Resetting..." : "Reset All Player Ranks & PvP"}
+                  </Button>
                 </CardContent>
               </Card>
             </div>
