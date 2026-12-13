@@ -144,6 +144,16 @@ function legacyRenamePairs(): [legacy: string, current: string][] {
 
 export const NPC_PLAYERS = [...FOUNDING_NPCS, ...RACE_NPCS];
 
+// Rivals fill the real players' ladder in order: the strongest rival sits one
+// rung under the strongest real player, and the roster steps down one rival at a
+// time until it reaches the weakest real player (e.g. top player 100 → top rival
+// 99 → 98 → 97 … → weakest player). The rung is the rival's share of the band.
+const NPC_LADDER_RUNG: Record<string, number> = Object.fromEntries(
+  [...NPC_PLAYERS]
+    .sort((a, b) => b.powerLevel - a.powerLevel)
+    .map((npc, index, roster) => [npc.username, (index + 1) / (roster.length + 1)]),
+);
+
 // Rivals are spread over many small guilds (max four each) so they look like
 // independent player guilds instead of one obvious NPC block.
 export const NPC_GUILD_SIZE = 4;
@@ -373,10 +383,11 @@ export async function initializeNPCAccounts() {
 }
 
 // ─── Rival ladder band ────────────────────────────────────────────────────────
-// Rivals live inside the real players' ladder: the strongest rival is exactly as
-// strong as the strongest real player (never stronger) and the weakest is as weak
-// as the weakest real player. Power AND tower progress are spread over that same
-// band, so a rival can never out-climb or out-power the players it rivals.
+// Rivals live inside the real players' ladder: the strongest rival sits one rung
+// under the strongest real player (top player 100 → top rival 99) and the roster
+// steps down 98, 97 … until it reaches the weakest real player. Tower progress
+// follows the same band, so a rival can never out-climb or out-power the players
+// it rivals.
 const NPC_REFERENCE_POWER = 50; // 5 stats × 10 — the level-1 reference player
 const NPC_MAX_FLOOR = 25;       // rivals stay beatable even on a deep player ladder
 
@@ -388,11 +399,40 @@ interface LadderBand {
   maxRankIndex: number;
 }
 
-/** Power a rival is measured against: base stats plus the rank bonus combat adds. */
-function effectivePower(account: Account): number {
+/**
+ * Power in the same currency the challenge screen shows for every account:
+ * the four attacking stats plus Pot, plus equipped gear and the equipped pet's
+ * elemental power, then the rank bonus (mirrors calculatePlayerStrength).
+ * Rivals hold no gear, so budgeting against their raw stats left the whole
+ * ladder reading far below the players it rivals.
+ */
+async function displayedPower(account: Account): Promise<number> {
   const stats = (account.stats as any) || {};
-  const base = (stats.Str || 0) + (stats.Def || 0) + (stats.Spd || 0) + (stats.Int || 0) + (stats.Luck || 0);
-  return base * (1 + (RANK_STAT_BONUS_PCT[account.rank ?? "Novice"] ?? 0) / 100);
+  const statPower = (s: Record<string, unknown> | null | undefined) =>
+    (Number(s?.Str) || 0) + (Number(s?.Spd) || 0) + (Number(s?.Int) || 0) + (Number(s?.Luck) || 0) + (Number(s?.Pot) || 0);
+
+  let power = statPower(stats);
+
+  const equipped = (account.equipped || {}) as Record<string, string | null | undefined>;
+  if (Object.values(equipped).some(Boolean)) {
+    const inventory = await storage.getInventoryByAccount(account.id);
+    const used = new Set<string>();
+    for (const equippedId of Object.values(equipped)) {
+      if (!equippedId) continue;
+      const item = inventory.find(i => i.id === equippedId && !used.has(i.id))
+        ?? inventory.find(i => i.itemId === equippedId && !used.has(i.id));
+      if (!item) continue;
+      used.add(item.id);
+      power += statPower(item.stats as Record<string, unknown>);
+    }
+  }
+
+  if (account.equippedPetId) {
+    const pet = await storage.getPet(account.equippedPetId);
+    power += Number((pet?.stats as Record<string, unknown> | undefined)?.ElementalPower) || 0;
+  }
+
+  return Math.round(power * (1 + (RANK_STAT_BONUS_PCT[account.rank ?? "Novice"] ?? 0) / 100));
 }
 
 /** The real players' power and tower-progress range. Rivals are anchored to it. */
@@ -405,7 +445,7 @@ async function playerLadderBand(): Promise<LadderBand> {
     return { minPower: NPC_REFERENCE_POWER, maxPower: NPC_REFERENCE_POWER, minLevel: 1, maxLevel: 1, maxRankIndex: 0 };
   }
 
-  const powers = players.map(effectivePower);
+  const powers = await Promise.all(players.map(displayedPower));
   const levels = players.map(playerLevel);
   return {
     minPower: Math.max(1, Math.min(...powers)),
@@ -449,26 +489,37 @@ export async function scaleNPCStats() {
       const account = await storage.getAccountByUsername(npc.username);
       if (!account) continue;
 
-      // No rival out-powers the strongest real player, and the weakest rival is
-      // only as strong as the weakest real player.
-      const targetPower = bandPoint(band.minPower, band.maxPower, npc.powerLevel);
+      // This rival's step on the ladder: the strongest sits just under the
+      // strongest real player, then the roster steps down one rival at a time
+      // until it reaches the weakest real player.
+      const rung = NPC_LADDER_RUNG[npc.username] ?? 0.5;
+      const targetPower = bandPoint(band.maxPower, band.minPower, rung);
 
-      // Rank comes from the ladder the rival has actually earned. Stats are
-      // budgeted before the rank bonus is applied, so the finished (post-bonus)
-      // power still lands on the target.
+      // Rank comes from the ladder the rival has actually earned. Rivals hold no
+      // gear, so only the four attacking stats (plus Pot) count toward the power
+      // the roster shows; budget those so the finished, post-bonus number lands
+      // on the target, then give Def its usual ~5% share.
       const rank = rankForRival(account.wins, account.npcFloor, band.maxRankIndex);
       const rankMult = 1 + (RANK_STAT_BONUS_PCT[rank] ?? 0) / 100;
-      const statBudget = targetPower / rankMult;
+      const countedBudget = Math.max(4, Math.floor(targetPower / rankMult));
+      const perStat = Math.max(1, Math.floor(countedBudget / 4));
+      const newStats = {
+        Str: perStat,
+        Def: Math.max(1, Math.round(perStat / 4.75)),
+        Spd: perStat,
+        Int: perStat,
+        Luck: perStat,
+        Pot: 0,
+      };
 
-      // Spread the power evenly, then hand the leftover points out for flavor.
-      // Deterministic per rival, so rescaling never reshuffles the same build.
-      const baseStat = Math.max(1, Math.floor(statBudget / 5));
-      const newStats = { Str: baseStat, Def: baseStat, Spd: baseStat, Int: baseStat, Luck: baseStat, Pot: 0 };
+      // Hand the leftover points out for flavor. Deterministic per rival, so
+      // rescaling never reshuffles the same build.
+      const countedKeys = ["Str", "Spd", "Int", "Luck"] as const;
       const statKeys = ["Str", "Def", "Spd", "Int", "Luck"] as const;
-      let leftover = Math.floor(statBudget) - baseStat * 5;
-      let cursor = hashName(npc.username) % statKeys.length;
+      let leftover = countedBudget - perStat * 4;
+      let cursor = hashName(npc.username) % countedKeys.length;
       while (leftover > 0) {
-        newStats[statKeys[cursor % statKeys.length]]++;
+        newStats[countedKeys[cursor % countedKeys.length]]++;
         cursor++;
         leftover--;
       }
