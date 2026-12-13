@@ -556,6 +556,49 @@ export async function progressNPCAccounts() {
   if (changed) await db.delete(leaderboardCache);
 }
 
+// Rivals join the server-wide world boss fight like everyone else: online
+// rivals take a swing whenever a boss is active, using the same damage formula
+// real players do, until their attacks on that boss run out.
+const NPC_BOSS_ATTACKS_PER_TICK = 12;
+let npcBossCursor = 0;
+
+export async function npcAttackWorldBoss(): Promise<void> {
+  try {
+    const { getActiveWorldBoss, recordBossDamage, MAX_ATTACKS_PER_BOSS, getPlayerBossAttackCount } =
+      await import("./world-boss");
+    const boss = await getActiveWorldBoss();
+    if (!boss) return;
+
+    const allAccounts = await storage.getAllAccounts();
+    const online = allAccounts.filter(
+      (account) => account.role === "player" && isNPCAccount(account.username) && isNpcOnline(account.username),
+    );
+    if (online.length === 0) return;
+
+    // Rotate through the online roster so every rival gets a turn to hit the
+    // boss instead of the same few attacking every tick.
+    const start = (npcBossCursor++ * NPC_BOSS_ATTACKS_PER_TICK) % online.length;
+    const picked = Array.from(
+      { length: Math.min(NPC_BOSS_ATTACKS_PER_TICK, online.length) },
+      (_, i) => online[(start + i) % online.length],
+    );
+
+    for (const npc of picked) {
+      const used = await getPlayerBossAttackCount(boss.id, npc.id);
+      if (used >= MAX_ATTACKS_PER_BOSS) continue;
+
+      const stats = (npc.stats as any) || {};
+      const rankMult = 1 + (RANK_STAT_BONUS_PCT[npc.rank ?? "Novice"] ?? 0) / 100;
+      const damage = Math.max(1, Math.floor(
+        ((Number(stats.Str) || 0) + (Number(stats.Int) || 0) * 0.5 + (Number(stats.Luck) || 0) * 0.25) * rankMult,
+      ));
+      await recordBossDamage(boss.id, npc.id, damage);
+    }
+  } catch (err) {
+    console.error("[NPC] World boss attack error:", err);
+  }
+}
+
 // Start NPC progression loop (runs every 2 minutes)
 let npcProgressionInterval: NodeJS.Timeout | null = null;
 let npcTicks = 0;
@@ -566,6 +609,9 @@ export function startNPCProgressionLoop() {
   const tick = () => {
     progressNPCAccounts().catch(err => {
       console.error("[NPC] Progression error:", err);
+    });
+    npcAttackWorldBoss().catch(err => {
+      console.error("[NPC] World boss attack error:", err);
     });
     // Re-apply the power ceiling now and then so rivals never creep past the
     // strongest real player as the ladder grows.

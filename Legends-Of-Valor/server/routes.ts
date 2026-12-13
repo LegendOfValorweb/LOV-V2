@@ -15200,6 +15200,48 @@ export async function registerRoutes(
     setInterval(cleanupOldTournaments, 60 * 60 * 1000);
   }
 
+  // Rivals enter the same tournaments and events real players do. While a
+  // rival is online it signs up for every pending tournament and every event
+  // that is still open, so the brackets and attendee lists are never just the
+  // handful of real players.
+  async function registerOnlineNpcsForActivities() {
+    try {
+      const { isNPCAccount, isNpcOnline } = await import("./npc-accounts");
+      const allAccounts = await storage.getAllAccounts();
+      const onlineNpcs = allAccounts.filter(
+        (account) => account.role === "player" && isNPCAccount(account.username) && isNpcOnline(account.username),
+      );
+      if (onlineNpcs.length === 0) return;
+
+      for (const tournament of Array.from(tournaments.values())) {
+        if (tournament.status !== "pending") continue;
+        for (const npc of onlineNpcs) {
+          if (!tournament.participants.includes(npc.id)) tournament.participants.push(npc.id);
+        }
+      }
+
+      const now = Date.now();
+      const openEvents = (await storage.getAllEvents())
+        .filter((event) => !event.endDate || new Date(event.endDate).getTime() >= now);
+      for (const event of openEvents) {
+        const registrations = await storage.getEventRegistrations(event.id);
+        const registered = new Set(registrations.map((registration) => registration.accountId));
+        for (const npc of onlineNpcs) {
+          if (registered.has(npc.id)) continue;
+          await storage.registerForEvent({ eventId: event.id, accountId: npc.id, isAutoRegistered: true });
+        }
+      }
+    } catch (err) {
+      console.error("[NPC] Activity registration error:", err);
+    }
+  }
+
+  if (!(globalThis as any).__npcActivityRegistrationInitialized) {
+    (globalThis as any).__npcActivityRegistrationInitialized = true;
+    registerOnlineNpcsForActivities().catch(() => {});
+    setInterval(() => { registerOnlineNpcsForActivities().catch(() => {}); }, 2 * 60 * 1000);
+  }
+
   app.get("/api/tournaments", (_req, res) => {
     const all = Array.from(tournaments.values());
     res.json({ 
@@ -18497,7 +18539,17 @@ export async function registerRoutes(
   app.post("/api/admin/world-boss/spawn", async (req, res) => {
     try {
       // Check admin role (middleware should handle this but adding check for safety)
-      const boss = await spawnWorldBoss(true);
+      // Size the boss from the whole roster's real damage per hit (gear, pets
+      // and rank included) so it can tank multiple hits from every player and
+      // NPC instead of dying to a single strong attacker.
+      const roster = await storage.getAllAccounts();
+      let rosterDamagePerHit = 0;
+      for (const member of roster) {
+        if (member.role !== "player") continue;
+        const stats = await getPlayerTotalStats(member.id);
+        rosterDamagePerHit += Math.max(1, Math.floor(stats.Str + stats.Int * 0.5 + stats.Luck * 0.25));
+      }
+      const boss = await spawnWorldBoss(true, rosterDamagePerHit);
       broadcastToAllPlayers("worldBossSpawned", { bossName: boss.name });
       res.json({ success: true, boss });
     } catch (error) {
