@@ -699,7 +699,7 @@ export async function registerRoutes(
     let raceImmunities: string[] = [];
 
     try {
-      const { ALL_ITEMS } = require("../client/src/lib/items-data");
+      const { ALL_ITEMS } = await import("../client/src/lib/items-data");
       const inventory = await storage.getInventoryByAccount(accountId);
       const acct = await storage.getAccount(accountId);
       const equipped = ((acct?.equipped) || {}) as Record<string, string | null | undefined>;
@@ -730,7 +730,7 @@ export async function registerRoutes(
     let raceBonusDamagePct = 0;
 
     try {
-      const { getRacePassiveBonuses } = require("../shared/skills-data");
+      const { getRacePassiveBonuses } = await import("../shared/skills-data");
       const passive = getRacePassiveBonuses(equippedRacePassive || "");
       if (passive) {
         raceCritBonus = passive.critBonus || 0;
