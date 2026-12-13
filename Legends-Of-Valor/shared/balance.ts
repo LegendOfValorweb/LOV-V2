@@ -191,14 +191,14 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
 // The Mystic Tower drains challengers above floor 50: every fight starts with
 // penalties carved out of the challenger's OWN stats, so the curse scales with
 // the player instead of falling behind as builds grow. Floor 51 opens by
-// draining 55% of every stat, ramping to the 90% cap (the minimum-stat floor in
+// draining 15% of every stat, ramping to the 40% cap (the minimum-stat floor in
 // applyTowerDebuff keeps 10%) by floor 60 and holding there — measured against
-// the real combat engine, an unupgraded billion-power build usually loses from
-// floor 60 on, and only gear, pets and spells carry it further.
+// the real combat engine, a build carrying a few times the reference power still
+// wins most fights, while an unupgraded build has to keep boosting gear.
 export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
 
-const TOWER_DEBUFF_SHARE_AT_START = 0.55;
-const TOWER_DEBUFF_SHARE_AT_TOP = 0.9;
+const TOWER_DEBUFF_SHARE_AT_START = 0.15;
+const TOWER_DEBUFF_SHARE_AT_TOP = 0.4;
 /** Floor where the curse reaches full strength; it holds at the cap above. */
 export const TOWER_DEBUFF_FULL_FLOOR = 60;
 

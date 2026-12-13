@@ -903,7 +903,7 @@ export default function Inventory() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle className="font-serif">Boost Equipment Stats</DialogTitle>
-            <DialogDescription>Spend 10 TP per stat point. Max {maxBoostByRank.toLocaleString()} ({account?.rank}).</DialogDescription>
+            <DialogDescription>Spend 10 TP per stat point. Max {Number.isFinite(maxBoostByRank) ? maxBoostByRank.toLocaleString() : "uncapped"} ({account?.rank}).</DialogDescription>
           </DialogHeader>
           {boostDialog && (
             <div className="space-y-4 py-4">
