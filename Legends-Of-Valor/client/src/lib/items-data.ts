@@ -361,6 +361,21 @@ export const FOREST_WEAPONS: Item[] = forestWeaponItems.map((item, index) => ({
   tier: FOREST_WEAPON_RANKS[index],
 }));
 
+// ─── Black Market exclusives (ruby-only, never in the gold shop) ─────────────
+// Kept out of ALL_ITEMS so the gold shop never lists them, but every lookup
+// that resolves an inventory row knows them, so a purchase shows, equips,
+// reforges and sells like any other piece of gear.
+export const BLACK_MARKET_ITEMS: Item[] = [
+  { id: "bm-void-blade",   name: "Void Reaper's Edge",   type: "weapon",    tier: "master",      stats: { Str: 2400, Luck: 1600 },                    special: "Double Strike", price: 1200 },
+  { id: "bm-chaos-staff",  name: "Staff of Chaos",       type: "weapon",    tier: "grandmaster", stats: { Int: 4400 },                                special: "Critical +20%", price: 1300 },
+  { id: "bm-shadow-plate", name: "Shadowlord's Plate",   type: "armor",     tier: "champion",    stats: { Str: 3400, Spd: 3400, Int: 2600, Luck: 2600 }, special: "Unbreakable", price: 3600 },
+  { id: "bm-soul-ring",    name: "Ring of Stolen Souls", type: "accessory", tier: "overlord",    stats: { Luck: 6400, Str: 3600 },                    special: "Life Steal 25%", price: 3000 },
+  { id: "bm-death-bow",    name: "Deathshot Bow",        type: "weapon",    tier: "ascendant",   stats: { Spd: 9600, Luck: 6200 },                    special: "Poison 5t", price: 4700 },
+  { id: "bm-blood-axe",    name: "Bloodthirsty Axe",     type: "weapon",    tier: "sovereign",   stats: { Str: 8400, Spd: 4600 },                     special: "Life Steal 20%", price: 3900 },
+  { id: "bm-hex-robe",     name: "Hexweave Robe",        type: "armor",     tier: "expert",      stats: { Int: 1800, Spd: 1400 },                     special: "Freeze 3t", price: 960 },
+  { id: "bm-doom-pendant", name: "Doom Pendant",         type: "accessory", tier: "legend",      stats: { Int: 5300, Luck: 3600 },                    special: "Stun 15%", price: 2670 },
+];
+
 export const ALL_ITEMS: Item[] = [
   ...generateItems(tier1Items, "normal"),
   ...generateItems(tier2Items, "super_rare"),
@@ -406,8 +421,19 @@ export const TIER_LABELS: Record<string, string> = {
   mythical_legend: "Mythical Legend",
 };
 
+const findCatalogueItem = (id: string): Item | undefined =>
+  ALL_ITEMS.find((item) => item.id === id) ?? BLACK_MARKET_ITEMS.find((item) => item.id === id);
+
+// Rows written before the Black Market stored catalog ids carry a purchase
+// timestamp suffix ("bm-void-blade-1768000000000"). Resolve them to their item
+// so they keep showing and working instead of becoming unknown items.
+const PURCHASE_SUFFIX = /-\d{10,}$/;
+
 export function getItemById(id: string): Item | undefined {
-  return ALL_ITEMS.find((item) => item.id === id);
+  const item = findCatalogueItem(id);
+  if (item) return item;
+  const base = id.replace(PURCHASE_SUFFIX, "");
+  return base === id ? undefined : findCatalogueItem(base);
 }
 
 export interface ResourceItem {

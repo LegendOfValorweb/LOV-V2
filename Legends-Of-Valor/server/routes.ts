@@ -747,7 +747,7 @@ export async function registerRoutes(
     let raceImmunities: string[] = [];
 
     try {
-      const { ALL_ITEMS } = await import("../client/src/lib/items-data");
+      const { ALL_ITEMS, getItemById } = await import("../client/src/lib/items-data");
       const inventory = await storage.getInventoryByAccount(accountId);
       const acct = await storage.getAccount(accountId);
       const equipped = ((acct?.equipped) || {}) as Record<string, string | null | undefined>;
@@ -759,9 +759,10 @@ export async function registerRoutes(
         }
         if (weaponInvItem) {
           const invItemId = (weaponInvItem as { itemId: string }).itemId;
-          const itemDef = ALL_ITEMS.find((itm: { id: string; name: string; special?: string }) =>
-            itm.id === invItemId || itm.name === invItemId
-          );
+          // getItemById covers Black Market weapons too; the name lookup keeps
+          // rows that stored an item name working.
+          const itemDef = getItemById(invItemId) ??
+            ALL_ITEMS.find((itm: { name: string }) => itm.name === invItemId);
           if (itemDef?.special) {
             weaponSpecial = itemDef.special;
           }
@@ -2181,8 +2182,10 @@ export async function registerRoutes(
   // ==================== GEAR REFORGING, GEM FORGING & INFUSION ====================
 
   const resolveGearDef = async (itemId: string) => {
-    const { ALL_ITEMS } = await import("../client/src/lib/items-data");
-    return ALL_ITEMS.find((i: { id: string }) => i.id === itemId);
+    // getItemById also resolves Black Market gear, so it reforges and forges
+    // gems exactly like shop gear.
+    const { getItemById } = await import("../client/src/lib/items-data");
+    return getItemById(itemId);
   };
 
   // The full gem catalogue (materials, costs and multipliers) for the forge UI.
@@ -10705,6 +10708,13 @@ export async function registerRoutes(
       const completed = playerAchievements.get(accountId) || new Set();
       const newlyUnlocked: typeof ACHIEVEMENTS = [];
       const playerRankIndex = playerRanks.indexOf(account.rank);
+      // Pets live in their own table; the profile's pets array is legacy and
+      // usually empty, which kept the pet achievements from ever unlocking.
+      const { pets: petsTable } = await import("@shared/schema");
+      const petCount = (await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(petsTable)
+        .where(eq(petsTable.accountId, accountId)))[0]?.count ?? 0;
 
       for (const achievement of ACHIEVEMENTS) {
         if (completed.has(achievement.id)) continue;
@@ -10723,9 +10733,9 @@ export async function registerRoutes(
           case "first_gold": unlocked = (account.gold || 0) >= 1000; break;
           case "rich": unlocked = (account.gold || 0) >= 100000; break;
           case "wealthy": unlocked = (account.gold || 0) >= 1000000; break;
-          case "first_pet": unlocked = (account.pets?.length || 0) >= 1; break;
-          case "pet_collector": unlocked = (account.pets?.length || 0) >= 5; break;
-          case "pet_master": unlocked = (account.pets?.length || 0) >= 10; break;
+          case "first_pet": unlocked = petCount >= 1; break;
+          case "pet_collector": unlocked = petCount >= 5; break;
+          case "pet_master": unlocked = petCount >= 10; break;
           case "rank_apprentice": unlocked = playerRankIndex >= 1; break;
           case "rank_journeyman": unlocked = playerRankIndex >= 2; break;
           case "rank_expert": unlocked = playerRankIndex >= 4; break;
@@ -20283,7 +20293,14 @@ export async function registerRoutes(
 
       await db.update(accounts).set({ rubies: rubies - item.rubyPrice } as any).where(eq(accounts.id, accountId));
       evictAccountCache(accountId);
-      await storage.addToInventory({ accountId, name: inventoryItem.name, type: inventoryItem.type, tier: inventoryItem.tier, stats: inventoryItem.stats, special: inventoryItem.special || "", id: `${inventoryItem.id}-${Date.now()}` } as any);
+      // Store the catalog id itself. A timestamp-suffixed id has no catalogue
+      // entry, so the purchase landed as an unknown item the game could not show.
+      await storage.addToInventory({
+        accountId,
+        itemId: inventoryItem.id,
+        stats: inventoryItem.stats,
+        purchasedAt: new Date(),
+      } as any);
 
       // Honour Hall: item tier purchase
       const itemTierClaimed = await checkAndClaimOnItemPurchase(accountId, account.username, account.race, item.tier, item.name);
