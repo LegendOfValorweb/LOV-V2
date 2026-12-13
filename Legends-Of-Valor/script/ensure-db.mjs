@@ -116,6 +116,38 @@ const SCHEMA_PATCHES = [
    )`,
   `CREATE INDEX IF NOT EXISTS quest_reward_requests_account_idx ON public.quest_reward_requests (account_id)`,
   `CREATE INDEX IF NOT EXISTS quest_reward_requests_status_idx ON public.quest_reward_requests (status)`,
+  // Seasonal events: the Winter Festival stores per-player progress in
+  // event_progress and the event/boss/map-theme state in game_settings. Both
+  // arrived in migrations/0001, which only runs on a brand-new database, so a
+  // database created before the festival has neither table and every
+  // /api/christmas/* and /api/game-theme call fails with
+  // `relation "event_progress" does not exist`.
+  `CREATE TABLE IF NOT EXISTS public.event_progress (
+     id varchar PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+     account_id varchar NOT NULL,
+     event_id text NOT NULL,
+     score integer NOT NULL DEFAULT 0,
+     gifts_opened integer NOT NULL DEFAULT 0,
+     boss_damage integer NOT NULL DEFAULT 0,
+     claimed_tiers jsonb NOT NULL DEFAULT '[]'::jsonb,
+     last_collect_at timestamp,
+     last_throw_at timestamp,
+     last_gift_at timestamp,
+     updated_at timestamp NOT NULL DEFAULT now()
+   )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS event_progress_account_event_idx ON public.event_progress (account_id, event_id)`,
+  `CREATE TABLE IF NOT EXISTS public.game_settings (
+     key text PRIMARY KEY NOT NULL,
+     value jsonb NOT NULL DEFAULT '{}'::jsonb,
+     updated_at timestamp NOT NULL DEFAULT now()
+   )`,
+  `DO $$ BEGIN
+     ALTER TABLE public.event_progress
+       ADD CONSTRAINT event_progress_account_id_accounts_id_fk
+       FOREIGN KEY (account_id) REFERENCES public.accounts(id)
+       ON DELETE CASCADE ON UPDATE NO ACTION;
+   EXCEPTION WHEN duplicate_object THEN NULL;
+   END $$`,
   // Reforging level on gear (added with the gear/gem overhaul).
   `ALTER TABLE public.inventory_items ADD COLUMN IF NOT EXISTS upgrade_level integer NOT NULL DEFAULT 0`,
   // Deepest tower floor ever reached (survives prestige resets; powers the skip).
