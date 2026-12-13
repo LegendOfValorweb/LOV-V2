@@ -13,6 +13,7 @@ import TutorialGate from "@/components/tutorial-gate";
 import Landing from "@/pages/landing";
 import Shop from "@/pages/shop";
 import Inventory from "@/pages/inventory";
+import Artifacts from "@/pages/artifacts";
 import Events from "@/pages/events";
 import Challenges from "@/pages/challenges";
 import Pets from "@/pages/pets";
@@ -114,6 +115,7 @@ function Router() {
       <Route path="/traits" component={Traits} />
       <Route path="/quest-board" component={QuestBoard} />
       <Route path="/christmas" component={Christmas} />
+      <Route path="/artifacts" component={Artifacts} />
       <Route path="/admin" component={Admin} />
       <Route component={NotFound} />
     </Switch>

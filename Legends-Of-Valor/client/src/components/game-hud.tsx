@@ -65,6 +65,7 @@ const ZONE_NAMES: Record<string, string> = {
   "/honour-hall": "Honour Hall",
   "/admin": "Admin Console",
   "/barracks": "War Front",
+  "/artifacts": "Artifact",
   "/skill-tree": "Skill Sanctum",
   "/skill-workshop": "Skill Workshop",
   "/dimensions": "Dimension Portals",
@@ -334,6 +335,18 @@ export function GameHUD() {
       setUnreadInbox((n) => n + 1);
     });
 
+    src.addEventListener("artifactGranted", (e) => {
+      try {
+        const d = JSON.parse(e.data);
+        toast({
+          title: "🔮 Artifact Bound!",
+          description: d.message || `${d.name} has chosen you.`,
+          duration: 12000,
+        });
+        refetchAccount();
+      } catch {}
+    });
+
     src.addEventListener("rankUp", (e) => {
       try {
         const d = JSON.parse(e.data);
@@ -507,6 +520,9 @@ export function GameHUD() {
             </button>
             <button className="hud-menu-item" onClick={() => navigateTo("/inventory")}>
               <span>🎒</span><span>Inventory</span>
+            </button>
+            <button className="hud-menu-item" onClick={() => navigateTo("/artifacts")}>
+              <span>🔮</span><span>Artifact</span>
             </button>
             <button className="hud-menu-item" onClick={() => navigateTo("/skills")}>
               <span>📖</span><span>Skills</span>

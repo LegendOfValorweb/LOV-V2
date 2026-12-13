@@ -121,6 +121,10 @@ const SCHEMA_PATCHES = [
   // Deepest tower floor ever reached (survives prestige resets; powers the skip).
   `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS highest_npc_floor integer NOT NULL DEFAULT 1`,
   `UPDATE public.accounts SET highest_npc_floor = npc_floor WHERE highest_npc_floor < npc_floor`,
+  // One artifact per player (granted at Mythical Legend ★1) and its ten
+  // Mythical-Legend-only sockets.
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS artifact_id text`,
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS artifact_slots jsonb NOT NULL DEFAULT '[]'::jsonb`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk
