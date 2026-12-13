@@ -17575,6 +17575,10 @@ export async function registerRoutes(
         }
       }
 
+      // Raw inserts bypass the storage helper, so drop the cached inventory or the
+      // player keeps seeing the pre-gather list (freshly gathered resources missing).
+      evictInventoryCache(accountId);
+
       if (totalGoldValue > 0) {
         await storage.updateAccountGold(accountId, account.gold + totalGoldValue);
       }

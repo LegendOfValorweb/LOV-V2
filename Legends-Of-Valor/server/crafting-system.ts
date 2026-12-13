@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { accounts, inventoryItems, recipes, type Item, type Stats } from "@shared/schema";
 import { ALL_ITEMS } from "../client/src/lib/items-data";
+import { evictInventoryCache } from "./storage";
 import { eq, sql } from "drizzle-orm";
 
 export async function craftItem(accountId: string, recipeId: string) {
@@ -80,6 +81,11 @@ export async function craftItem(accountId: string, recipeId: string) {
     gems: [],
   }).returning();
 
+  // Ingredients were deleted and the crafted item inserted with raw queries, so
+  // the cached inventory would keep serving the pre-craft list (new weapon
+  // missing, consumed materials still listed). Drop it.
+  evictInventoryCache(accountId);
+
   return newItem;
 }
 
@@ -114,6 +120,8 @@ export async function socketGem(accountId: string, itemId: string, gemItemId: st
 
   // Remove gem from inventory
   await db.delete(inventoryItems).where(eq(inventoryItems.id, gemInInv.id));
+
+  evictInventoryCache(accountId);
 
   return true;
 }
