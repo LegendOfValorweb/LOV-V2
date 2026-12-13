@@ -144,6 +144,62 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
   };
 }
 
+// ─── Extended tower debuffs (floors 51-100) ───────────────────────────────────
+// The Mystic Tower drains challengers above floor 50: every fight starts with
+// flat penalties carved out of the player's stats, sized from the reference
+// power at that floor. Floor 51 opens around -1,000,000 Str, and the drain
+// ramps to 3× that share by floor 100 so the last floors stay genuinely brutal.
+export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
+
+const TOWER_DEBUFF_RAMP_AT_TOP = 3;
+const TOWER_DEBUFF_SHARE = { Str: 0.04, Def: 0.035, Spd: 0.035, Int: 0.035, Luck: 0.03 } as const;
+
+export interface TowerDebuff {
+  Str: number;
+  Def: number;
+  Spd: number;
+  Int: number;
+  Luck: number;
+}
+
+/** Flat stat penalties the tower applies on floors 51+, or null below that. */
+export function towerDebuff(globalLevel: number): TowerDebuff | null {
+  const level = Math.max(1, globalLevel);
+  const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
+  if (floor < TOWER_DEBUFF_START_FLOOR) return null;
+  const span = MAX_TOWER_FLOOR - TOWER_DEBUFF_START_FLOOR;
+  const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_DEBUFF_START_FLOOR) / span);
+  const ramp = 1 + (TOWER_DEBUFF_RAMP_AT_TOP - 1) * progress;
+  const reference = expectedPlayerPower(level) * expectedRankMultiplier(level);
+  const cut = (share: number) => Math.round(reference * share * ramp);
+  return {
+    Str: cut(TOWER_DEBUFF_SHARE.Str),
+    Def: cut(TOWER_DEBUFF_SHARE.Def),
+    Spd: cut(TOWER_DEBUFF_SHARE.Spd),
+    Int: cut(TOWER_DEBUFF_SHARE.Int),
+    Luck: cut(TOWER_DEBUFF_SHARE.Luck),
+  };
+}
+
+/** Apply a tower debuff, never letting a stat drop below 10% of its value. */
+export function applyTowerDebuff<T extends { Str: number; Def: number; Spd: number; Int: number; Luck: number }>(
+  stats: T,
+  debuff: TowerDebuff,
+): T {
+  const drain = (value: number, amount: number) => {
+    const v = Math.max(0, value);
+    return Math.max(Math.round(v * 0.1), Math.round(v - amount));
+  };
+  return {
+    ...stats,
+    Str: drain(stats.Str, debuff.Str),
+    Def: drain(stats.Def, debuff.Def),
+    Spd: drain(stats.Spd, debuff.Spd),
+    Int: drain(stats.Int, debuff.Int),
+    Luck: drain(stats.Luck, debuff.Luck),
+  };
+}
+
 // ─── Battle rewards ───────────────────────────────────────────────────────────
 export function battleGold(level: number): number {
   return Math.round(25 * Math.pow(Math.max(1, level), 1.6));

@@ -272,6 +272,32 @@ export default function NpcBattle() {
           <div className="max-w-sm mb-6">
             <ZoneNPCPanel zoneId="mystic-tower" />
           </div>
+          {currentNpc?.debuff && (
+            <Card className="mb-6 border-red-500/50 bg-red-500/10">
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-red-400">
+                  <Skull className="w-5 h-5" />
+                  Tower Curse — Floor {currentNpc.floor} drains your stats
+                </CardTitle>
+                <CardDescription className="text-red-300/80">
+                  Every fight above floor 50 starts with these penalties carved out of your build.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-center">
+                  {(["Str", "Def", "Spd", "Int", "Luck"] as const).map((stat) => (
+                    <div key={stat} className="rounded-md bg-background/60 py-2">
+                      <div className="text-xs text-muted-foreground">{stat.toUpperCase()}</div>
+                      <div className="font-bold text-red-400">
+                        -{currentNpc.debuff[stat].toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <div className="grid gap-6 md:grid-cols-2 mb-6">
             <Card>
               <CardHeader>
@@ -618,8 +644,9 @@ export default function NpcBattle() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2 text-sm text-muted-foreground">
-                <p><strong>50 Floors</strong> - Each floor has 100 NPC levels plus a boss at level 100</p>
+                <p><strong>100 Floors</strong> - Each floor has 100 NPC levels plus a boss at level 100</p>
                 <p><strong>Power Scaling</strong> - NPCs scale with your level, so keep training to stay ahead</p>
+                <p><strong>Tower Curse</strong> - Floors 51-100 drain your Str, Def, Spd, Int and Luck every fight</p>
                 <p><strong>Boss Fights</strong> - Bosses have max stats and special abilities</p>
                 <p><strong>Elemental Immunity</strong> - Floor 2+ NPCs are immune to certain elements</p>
                 <p><strong>Rewards</strong> - Earn gold, pet exp, and runes (bosses only) from victories</p>

@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -4699,6 +4699,12 @@ export async function registerRoutes(
         }
       }
       
+      // Extended tower (floors 51-100): the floor drains the challenger's stats.
+      const towerDebuffInfo = towerDebuff(globalLevel);
+      if (towerDebuffInfo) {
+        playerCombatStats = applyTowerDebuff(playerCombatStats as CombatStats, towerDebuffInfo) as CombatStats;
+      }
+      
       // Pet elements and elemental power (not covered by getPlayerTotalStats)
       let petElements: string[] = [];
       let petElementalPower = 0;
@@ -5152,7 +5158,10 @@ export async function registerRoutes(
       
       // Calculate real player power including gear and boosts via unified stat helper
       const currentNpcTotalStats = await getPlayerTotalStats(account.id);
-      let playerPower = currentNpcTotalStats.Str + currentNpcTotalStats.Def + currentNpcTotalStats.Spd + currentNpcTotalStats.Int + currentNpcTotalStats.Luck + currentNpcTotalStats.Pot;
+      // Extended tower (floors 51-100) drains the challenger before the fight.
+      const debuff = towerDebuff(globalLevel);
+      const effectiveNpcStats = debuff ? applyTowerDebuff(currentNpcTotalStats, debuff) : currentNpcTotalStats;
+      let playerPower = effectiveNpcStats.Str + effectiveNpcStats.Def + effectiveNpcStats.Spd + effectiveNpcStats.Int + effectiveNpcStats.Luck + effectiveNpcStats.Pot;
 
       // Get equipped pet info
       let equippedPet = null;
@@ -5208,6 +5217,7 @@ export async function registerRoutes(
         requiredRank,
         canFight,
         playerRank: account.rank,
+        debuff,
       });
     } catch (error) {
       console.error("Error in get-current-npc:", error);
