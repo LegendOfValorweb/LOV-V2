@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { AscensionCutscene } from "@/components/ascension-cutscene";
 
 // ─── Static prestige data (mirrors server) ────────────────────────────────────
 const PRESTIGE_PERKS = [
@@ -61,6 +62,7 @@ export default function Prestige() {
   const [tab, setTab] = useState<Tab>("overview");
   const [confirmStep, setConfirmStep] = useState(0); // 0=idle, 1=first confirm, 2=final confirm
   const [expandedLevel, setExpandedLevel] = useState<number | null>(null);
+  const [cutsceneOpen, setCutsceneOpen] = useState(false);
 
   const { data: account } = useQuery<any>({ queryKey: ["/api/accounts/me"] });
   const acctId = account?.id;
@@ -176,6 +178,14 @@ export default function Prestige() {
         {/* ── OVERVIEW TAB ──────────────────────────────────────────────── */}
         {tab === "overview" && (
           <div className="space-y-5">
+            {/* Ascension cinematic */}
+            <button
+              onClick={() => setCutsceneOpen(true)}
+              className="w-full flex items-center justify-center gap-2 rounded-xl border border-amber-700/60 bg-gradient-to-r from-amber-950/60 to-yellow-950/30 px-4 py-3 text-sm font-semibold text-amber-300 hover:border-amber-500 hover:text-amber-200 transition-all"
+            >
+              🎬 Rewatch the Mythical Legend ascension cinematic
+            </button>
+
             {/* Current bonuses */}
             {currentPrestige > 0 && (
               <div className="bg-gradient-to-br from-amber-950/60 to-yellow-950/40 rounded-xl border border-amber-700/50 p-5">
@@ -463,6 +473,8 @@ export default function Prestige() {
           </div>
         )}
       </div>
+
+      <AscensionCutscene open={cutsceneOpen} onClose={() => setCutsceneOpen(false)} />
     </div>
   );
 }

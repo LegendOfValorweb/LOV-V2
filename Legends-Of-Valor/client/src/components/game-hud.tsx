@@ -5,6 +5,7 @@ import { SettingsPanel } from "@/components/settings-panel";
 import { DailyLoginModal } from "@/components/daily-login-modal";
 import { useToast } from "@/hooks/use-toast";
 import { characterSkinArtwork } from "@/lib/skins-data";
+import { AscensionCutscene } from "@/components/ascension-cutscene";
 
 const RANK_LEVELS: Record<string, number> = {
   "Novice": 1, "Apprentice": 2, "Initiate": 3, "Journeyman": 4,
@@ -195,6 +196,7 @@ export function GameHUD() {
   const [activeQuests, setActiveQuests] = useState<{ id: string; status: string; quest?: { title: string } }[]>([]);
   const [questTrackerOpen, setQuestTrackerOpen] = useState(false);
   const [unreadInbox, setUnreadInbox] = useState(0);
+  const [ascensionCutsceneOpen, setAscensionCutsceneOpen] = useState(false);
 
   const isVisible = location !== "/" && location !== "/admin" && !!account;
   const accountId = account?.id;
@@ -341,6 +343,14 @@ export function GameHUD() {
           duration: 12000,
         });
         refetchAccount();
+        // First time reaching Mythical Legend ★1: play the ascension cinematic once.
+        if (d.newRank === "Mythical Legend ★1" && accountId) {
+          const seenKey = `lov:cutscene:mythical-star1:${accountId}`;
+          if (!localStorage.getItem(seenKey)) {
+            localStorage.setItem(seenKey, "1");
+            setAscensionCutsceneOpen(true);
+          }
+        }
       } catch {}
     });
 
@@ -390,6 +400,10 @@ export function GameHUD() {
 
   return (
     <div className="game-hud">
+      <AscensionCutscene
+        open={ascensionCutsceneOpen}
+        onClose={() => setAscensionCutsceneOpen(false)}
+      />
       <div className="hud-top-bar">
         <div className="hud-zone-info">
           <span className="hud-zone-icon">⚔</span>
