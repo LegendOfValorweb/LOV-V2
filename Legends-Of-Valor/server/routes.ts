@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, CRAFTING_MAT_RECIPE, type StarRankUpCost } from "@shared/balance";
 import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
 import { MYSTIC_WHEEL_COST, MYSTIC_WHEEL_SLICES, MYSTIC_WHEEL_SHARD_SLICES, MYSTIC_WHEEL_SHARD_AMOUNT } from "@shared/mystic-wheel";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
@@ -14218,10 +14218,10 @@ export async function registerRoutes(
   }> = {
     "mountain_caverns": {
       resources: [
-        { id: "iron-ore", name: "Iron Ore", baseRate: 0.6, rarity: 'common', goldValue: 10 },
+        { id: "iron_ore", name: "Iron Ore", baseRate: 0.6, rarity: 'common', goldValue: 10 },
         { id: "coal", name: "Coal", baseRate: 0.5, rarity: 'common', goldValue: 5 },
-        { id: "silver-ore", name: "Silver Ore", baseRate: 0.2, rarity: 'uncommon', goldValue: 25 },
-        { id: "gold-ore", name: "Gold Ore", baseRate: 0.08, rarity: 'rare', goldValue: 100 },
+        { id: "silver_ore", name: "Silver Ore", baseRate: 0.2, rarity: 'uncommon', goldValue: 25 },
+        { id: "gold_ore", name: "Gold Ore", baseRate: 0.08, rarity: 'rare', goldValue: 100 },
       ],
       gatheringTime: 30,
     },
@@ -14230,50 +14230,50 @@ export async function registerRoutes(
         { id: "wood", name: "Enchanted Wood", baseRate: 0.7, rarity: 'common', goldValue: 8 },
         { id: "herbs", name: "Magical Herbs", baseRate: 0.5, rarity: 'common', goldValue: 12 },
         { id: "moonpetal", name: "Moon Petal", baseRate: 0.15, rarity: 'uncommon', goldValue: 35 },
-        { id: "faerie-dust", name: "Faerie Dust", baseRate: 0.05, rarity: 'epic', goldValue: 200 },
+        { id: "faerie_dust", name: "Faerie Dust", baseRate: 0.05, rarity: 'epic', goldValue: 200 },
       ],
       gatheringTime: 25,
     },
     "ruby_mines": {
       resources: [
-        { id: "rough-ruby", name: "Rough Ruby", baseRate: 0.4, rarity: 'uncommon', goldValue: 50 },
-        { id: "crystal-shard", name: "Crystal Shard", baseRate: 0.3, rarity: 'uncommon', goldValue: 40 },
-        { id: "perfect-ruby", name: "Perfect Ruby", baseRate: 0.08, rarity: 'rare', goldValue: 150 },
-        { id: "blood-ruby", name: "Blood Ruby", baseRate: 0.02, rarity: 'epic', goldValue: 500 },
+        { id: "rough_ruby", name: "Rough Ruby", baseRate: 0.4, rarity: 'uncommon', goldValue: 50 },
+        { id: "crystal_shard", name: "Crystal Shard", baseRate: 0.3, rarity: 'uncommon', goldValue: 40 },
+        { id: "perfect_ruby", name: "Perfect Ruby", baseRate: 0.08, rarity: 'rare', goldValue: 150 },
+        { id: "blood_ruby", name: "Blood Ruby", baseRate: 0.02, rarity: 'epic', goldValue: 500 },
       ],
       gatheringTime: 45,
     },
     "crystal_lake": {
       resources: [
-        { id: "water-crystal", name: "Water Crystal", baseRate: 0.5, rarity: 'common', goldValue: 15 },
+        { id: "water_crystal", name: "Water Crystal", baseRate: 0.5, rarity: 'common', goldValue: 15 },
         { id: "pearl", name: "Freshwater Pearl", baseRate: 0.25, rarity: 'uncommon', goldValue: 45 },
-        { id: "spirit-essence", name: "Spirit Essence", baseRate: 0.1, rarity: 'rare', goldValue: 120 },
+        { id: "spirit_essence", name: "Spirit Essence", baseRate: 0.1, rarity: 'rare', goldValue: 120 },
       ],
       gatheringTime: 35,
     },
     "coastal_village": {
       resources: [
         { id: "driftwood", name: "Driftwood", baseRate: 0.6, rarity: 'common', goldValue: 6 },
-        { id: "sea-salt", name: "Sea Salt", baseRate: 0.5, rarity: 'common', goldValue: 8 },
+        { id: "sea_salt", name: "Sea Salt", baseRate: 0.5, rarity: 'common', goldValue: 8 },
         { id: "coral", name: "Rare Coral", baseRate: 0.15, rarity: 'uncommon', goldValue: 55 },
-        { id: "sea-gem", name: "Sea Gem", baseRate: 0.04, rarity: 'rare', goldValue: 180 },
+        { id: "sea_gem", name: "Sea Gem", baseRate: 0.04, rarity: 'rare', goldValue: 180 },
       ],
       gatheringTime: 30,
     },
     "ancient_ruins": {
       resources: [
-        { id: "ancient-stone", name: "Ancient Stone", baseRate: 0.5, rarity: 'uncommon', goldValue: 30 },
-        { id: "relic-fragment", name: "Relic Fragment", baseRate: 0.2, rarity: 'rare', goldValue: 80 },
-        { id: "artifact-shard", name: "Artifact Shard", baseRate: 0.06, rarity: 'epic', goldValue: 300 },
+        { id: "ancient_stone", name: "Ancient Stone", baseRate: 0.5, rarity: 'uncommon', goldValue: 30 },
+        { id: "relic_fragment", name: "Relic Fragment", baseRate: 0.2, rarity: 'rare', goldValue: 80 },
+        { id: "artifact_shard", name: "Artifact Shard", baseRate: 0.06, rarity: 'epic', goldValue: 300 },
       ],
       gatheringTime: 40,
     },
     "hell_zone": {
       resources: [
         { id: "brimstone", name: "Brimstone", baseRate: 0.4, rarity: 'rare', goldValue: 100 },
-        { id: "demon-bone", name: "Demon Bone", baseRate: 0.2, rarity: 'rare', goldValue: 200 },
-        { id: "hellfire-crystal", name: "Hellfire Crystal", baseRate: 0.05, rarity: 'epic', goldValue: 750 },
-        { id: "soul-gem", name: "Soul Gem", baseRate: 0.01, rarity: 'epic', goldValue: 2000 },
+        { id: "demon_bone", name: "Demon Bone", baseRate: 0.2, rarity: 'rare', goldValue: 200 },
+        { id: "hellfire_crystal", name: "Hellfire Crystal", baseRate: 0.05, rarity: 'epic', goldValue: 750 },
+        { id: "soul_gem", name: "Soul Gem", baseRate: 0.01, rarity: 'epic', goldValue: 2000 },
       ],
       gatheringTime: 60,
     },
@@ -14386,6 +14386,19 @@ export async function registerRoutes(
       // Award gold for resources
       if (totalGold > 0) {
         await storage.updateAccountGold(accountId, account.gold + totalGold);
+      }
+
+      // Store the gathered resources in the inventory. Without this the yield was
+      // only ever reported to the client and vanished on the next refresh.
+      for (const g of gathered) {
+        for (let i = 0; i < g.quantity; i++) {
+          await storage.addToInventory({
+            accountId,
+            itemId: g.resource,
+            stats: {},
+            purchasedAt: new Date(),
+          } as any);
+        }
       }
 
       // Remove from active gatherers
@@ -18736,6 +18749,61 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error crafting item:", error);
       res.status(400).json({ error: error instanceof Error ? error.message : "Crafting failed" });
+    }
+  });
+
+  // Research Lab: refine Mythril Ore into Crafting Mats (consumed by star ascensions).
+  app.post("/api/craft/crafting-mats", async (req, res) => {
+    const parsed = z.object({
+      accountId: z.string(),
+      quantity: z.number().int().min(1).max(CRAFTING_MAT_RECIPE.maxBatch),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.message });
+    }
+
+    try {
+      const { accountId, quantity } = parsed.data;
+
+      const account = await storage.getAccount(accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const goldCost = CRAFTING_MAT_RECIPE.goldPerMat * quantity;
+      const oreCost = CRAFTING_MAT_RECIPE.orePerMat * quantity;
+
+      if (account.gold < goldCost) {
+        return res.status(400).json({ error: `Need ${goldCost.toLocaleString()} gold (have ${account.gold.toLocaleString()})` });
+      }
+
+      const oreRows = await db.select().from(inventoryItems)
+        .where(and(eq(inventoryItems.accountId, accountId), eq(inventoryItems.itemId, CRAFTING_MAT_RECIPE.itemId)))
+        .limit(oreCost);
+
+      if (oreRows.length < oreCost) {
+        return res.status(400).json({ error: `Need ${oreCost} ${CRAFTING_MAT_RECIPE.itemName} (have ${oreRows.length})` });
+      }
+
+      for (const ore of oreRows) {
+        await db.delete(inventoryItems).where(eq(inventoryItems.id, ore.id));
+      }
+
+      await storage.updateAccount(accountId, {
+        gold: account.gold - goldCost,
+        craftingMats: (account.craftingMats ?? 0) + quantity,
+      } as any);
+      evictAccountCache(accountId);
+      evictInventoryCache(accountId);
+
+      const updated = await storage.getAccount(accountId);
+      res.json({
+        success: true,
+        crafted: quantity,
+        gold: updated?.gold ?? account.gold - goldCost,
+        craftingMats: updated?.craftingMats ?? (account.craftingMats ?? 0) + quantity,
+      });
+    } catch (error) {
+      console.error("Error refining crafting mats:", error);
+      res.status(400).json({ error: error instanceof Error ? error.message : "Refining failed" });
     }
   });
 
