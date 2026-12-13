@@ -493,7 +493,10 @@ export async function scaleNPCStats() {
       // strongest real player, then the roster steps down one rival at a time
       // until it reaches the weakest real player.
       const rung = NPC_LADDER_RUNG[npc.username] ?? 0.5;
-      const targetPower = bandPoint(band.maxPower, band.minPower, rung);
+      // Integer stats round the top rung up, so cap it one point under the
+      // strongest player: 100 → 99, never a tie at the top of the ladder.
+      const ceiling = band.maxPower - 1 >= band.minPower ? band.maxPower - 1 : band.maxPower;
+      const targetPower = Math.max(band.minPower, Math.min(ceiling, bandPoint(band.maxPower, band.minPower, rung)));
 
       // Rank comes from the ladder the rival has actually earned. Rivals hold no
       // gear, so only the four attacking stats (plus Pot) count toward the power
