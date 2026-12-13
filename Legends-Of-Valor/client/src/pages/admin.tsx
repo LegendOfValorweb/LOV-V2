@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { QuestRewardRequests } from "@/components/quest-reward-requests";
+import { AdminCharacterDoctor } from "@/components/admin-character-doctor";
 import {
   Table,
   TableBody,
@@ -37,7 +38,7 @@ import {
 } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Mail, Star, ChevronRight, Eye, X, CloudSun, Snowflake } from "lucide-react";
+import { Search, Crown, LogOut, Gift, Sword, Shield, Gem, Coins, Users, Edit, Trophy, Zap, Brain, Target, Clover, Trash2, Calendar, Plus, AlertTriangle, Swords, Check, Cat, Castle, Gavel, Clock, Play, Pause, Sparkles, Activity, Radio, Globe, Server, Ban, BarChart2, RefreshCw, Skull, Flame, Bot, Settings, Megaphone, Mail, Star, ChevronRight, Eye, X, CloudSun, Snowflake, Bug } from "lucide-react";
 import { ALL_SKILLS, getSkillById, type SkillDefinition } from "@shared/skills-data";
 import { QUICK_START_QUESTS } from "@shared/quick-start-quests";
 import type { SkillAuction } from "@shared/schema";
@@ -511,6 +512,7 @@ export default function Admin() {
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState("items");
+  const [doctorUsername, setDoctorUsername] = useState("");
   const [selectedTier, setSelectedTier] = useState<ItemTier | "all">("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [playerSearchQuery, setPlayerSearchQuery] = useState("");
@@ -1764,6 +1766,10 @@ export default function Admin() {
               <Settings className="w-4 h-4" />
               Player Tools
             </TabsTrigger>
+            <TabsTrigger value="character_doctor" className="gap-2">
+              <Bug className="w-4 h-4" />
+              Character Doctor
+            </TabsTrigger>
             <TabsTrigger value="anticheat" className="gap-2">
               <Ban className="w-4 h-4" />
               Anti-Cheat
@@ -2024,6 +2030,19 @@ export default function Admin() {
                         >
                           <Zap className="w-3.5 h-3.5 mr-1" />
                           Teleport
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="px-3"
+                          title="Scan this character for bugs"
+                          onClick={() => {
+                            setDoctorUsername(player.username);
+                            setActiveTab("character_doctor");
+                          }}
+                          data-testid={`button-scan-player-${player.id}`}
+                        >
+                          <Bug className="w-3.5 h-3.5" />
                         </Button>
                         <Button
                           size="sm"
@@ -3624,6 +3643,10 @@ export default function Admin() {
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="character_doctor">
+            <AdminCharacterDoctor players={players} toast={toast} initialUsername={doctorUsername} />
           </TabsContent>
 
           <TabsContent value="anticheat">
