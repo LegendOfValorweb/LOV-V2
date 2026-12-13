@@ -3,14 +3,27 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { CalendarClock, ChevronRight, Crown, Target } from "lucide-react";
 import { playerRanks } from "@shared/schema";
-import { RANK_FLOOR_REQUIRED, RANK_WINS_REQUIRED } from "@shared/balance";
+import { RANK_FLOOR_REQUIRED, RANK_WINS_REQUIRED, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
 
 interface MilestoneAccount {
   rank: string;
   wins: number;
   npcFloor: number;
   npcLevel: number;
+  gold?: number | null;
+  craftingMats?: number | null;
+  runes?: number | null;
+  soulShards?: number | null;
+  mysticShards?: number | null;
 }
+
+const STAR_COST_LABELS: Record<keyof StarRankUpCost, string> = {
+  gold: "Gold",
+  craftingMats: "Mats",
+  runes: "Runes",
+  soulShards: "Soul Shards",
+  mysticShards: "Mystic Shards",
+};
 
 /**
  * The one goal a player is closest to: the next rank, with what it still takes
@@ -28,6 +41,7 @@ export function NextMilestoneCard({ account, onGo }: { account: MilestoneAccount
   const winsNeeded = maxed ? 0 : Math.max(0, winsTarget - wins);
   const floorTarget = maxed ? 0 : RANK_FLOOR_REQUIRED[nextIndex];
   const floorNeeded = maxed ? 0 : Math.max(0, floorTarget - (account.npcFloor || 1));
+  const nextCost = maxed ? null : starRankUpCostForRank(playerRanks[nextIndex] as string);
   const progress = maxed
     ? 100
     : Math.min(100, Math.max(0, ((wins - winsBase) / Math.max(1, winsTarget - winsBase)) * 100));
@@ -56,6 +70,22 @@ export function NextMilestoneCard({ account, onGo }: { account: MilestoneAccount
             </span>
             <span className="text-violet-300/90 shrink-0">{wins.toLocaleString()}/{winsTarget.toLocaleString()}</span>
           </div>
+          {nextCost && (
+            <>
+              <div className="mt-1.5 text-[10px] font-medium text-amber-300/80">Ascension materials</div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px]">
+                {(Object.keys(nextCost) as (keyof StarRankUpCost)[]).map((key) => {
+                  const have = account[key] ?? 0;
+                  const need = nextCost[key];
+                  return (
+                    <span key={key} className={have >= need ? "text-emerald-300/90" : "text-red-300/90"}>
+                      {STAR_COST_LABELS[key]} {Math.min(have, need).toLocaleString()}/{need.toLocaleString()}
+                    </span>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </>
       )}
 

@@ -376,8 +376,8 @@ export default function Landing() {
             />
             <FeatureCard
               icon={<Shield className="w-6 h-6 text-stat-int" />}
-              title="15 Ranks"
-              description="From Novice to Mythical Legend"
+              title="115 Ranks"
+              description="From Novice to Mythical Legend ★100"
             />
             <FeatureCard
               icon={<Gem className="w-6 h-6 text-stat-luck" />}

@@ -20,7 +20,11 @@
 import { RANK_STAT_BONUS_PCT } from "./power-calc";
 
 export const LEVELS_PER_FLOOR = 100;
-export const MAX_TOWER_FLOOR = 50;
+export const MAX_TOWER_FLOOR = 100;
+/** Floors above this follow the extended star-rank curve (up to TOWER_TOP_POWER). */
+export const BASE_TOWER_FLOORS = 50;
+/** Power of the final tower guardian (floor 100, level 100). */
+export const TOWER_TOP_POWER = 1_000_000_000_000;
 
 // Rank stat bonuses in rank-index order (Novice → Mythical Legend).
 const RANK_BONUS_BY_INDEX = Object.values(RANK_STAT_BONUS_PCT);
@@ -72,9 +76,43 @@ export function expectedRankMultiplier(level: number): number {
   return 1 + pct / 100;
 }
 
+// ─── Extended tower (floors 51-100) ───────────────────────────────────────────
+// The first 50 floors keep the quadratic reference curve. Above floor 50 the
+// tower compounds instead: every floor multiplies NPC power by a fixed step so
+// the final guardian (floor 100, level 100) sits at exactly TOWER_TOP_POWER
+// (one trillion). Players keep pace through star ranks, whose stat bonus also
+// compounds, so the last floors stay winnable but never trivial.
+const BASE_TOWER_LEVEL = BASE_TOWER_FLOORS * LEVELS_PER_FLOOR;
+
+// Resolved on first use: the rank ladder constants below are initialised after
+// this block, so computing them at module load would read them too early.
+let extendedCurve: { basePower: number; growth: number } | null = null;
+function getExtendedCurve(): { basePower: number; growth: number } {
+  if (!extendedCurve) {
+    const basePower = expectedPlayerPower(BASE_TOWER_LEVEL) * expectedRankMultiplier(BASE_TOWER_LEVEL);
+    extendedCurve = {
+      basePower,
+      growth: Math.pow(
+        TOWER_TOP_POWER / (basePower * NPC_BOSS_POWER_RATIO),
+        1 / (MAX_TOWER_FLOOR - BASE_TOWER_FLOORS),
+      ),
+    };
+  }
+  return extendedCurve;
+}
+
+/** Multiplier applied to the floor-50 reference for a level above floor 50. */
+export function extendedTowerMultiplier(level: number): number {
+  const floorsAbove = Math.max(0, level / LEVELS_PER_FLOOR - BASE_TOWER_FLOORS);
+  return Math.pow(getExtendedCurve().growth, floorsAbove);
+}
+
 export function npcPower(level: number, isBoss = false): number {
   const ratio = isBoss ? NPC_BOSS_POWER_RATIO : NPC_MOB_POWER_RATIO;
-  return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
+  if (level <= BASE_TOWER_LEVEL) {
+    return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
+  }
+  return Math.round(getExtendedCurve().basePower * extendedTowerMultiplier(level) * ratio);
 }
 
 export interface NpcStatProfile {
@@ -103,6 +141,82 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
     Pot: 0,
     maxHP: Math.round(power * 1.2),
     power,
+  };
+}
+
+// ─── Extended tower debuffs (floors 51-100) ───────────────────────────────────
+// The Mystic Tower drains challengers above floor 50: every fight starts with
+// flat penalties carved out of the player's stats, sized from the reference
+// power at that floor. Floor 51 opens around -1,000,000 Str, and the drain
+// ramps to 3× that share by floor 100 so the last floors stay genuinely brutal.
+export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
+
+const TOWER_DEBUFF_RAMP_AT_TOP = 3;
+const TOWER_DEBUFF_SHARE = { Str: 0.04, Def: 0.035, Spd: 0.035, Int: 0.035, Luck: 0.03 } as const;
+
+export interface TowerDebuff {
+  Str: number;
+  Def: number;
+  Spd: number;
+  Int: number;
+  Luck: number;
+}
+
+/** Flat stat penalties the tower applies on floors 51+, or null below that. */
+export function towerDebuff(globalLevel: number): TowerDebuff | null {
+  const level = Math.max(1, globalLevel);
+  const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
+  if (floor < TOWER_DEBUFF_START_FLOOR) return null;
+  const span = MAX_TOWER_FLOOR - TOWER_DEBUFF_START_FLOOR;
+  const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_DEBUFF_START_FLOOR) / span);
+  const ramp = 1 + (TOWER_DEBUFF_RAMP_AT_TOP - 1) * progress;
+  const reference = expectedPlayerPower(level) * expectedRankMultiplier(level);
+  const cut = (share: number) => Math.round(reference * share * ramp);
+  return {
+    Str: cut(TOWER_DEBUFF_SHARE.Str),
+    Def: cut(TOWER_DEBUFF_SHARE.Def),
+    Spd: cut(TOWER_DEBUFF_SHARE.Spd),
+    Int: cut(TOWER_DEBUFF_SHARE.Int),
+    Luck: cut(TOWER_DEBUFF_SHARE.Luck),
+  };
+}
+
+// ─── Extended tower troop requirement (floors 51-100) ─────────────────────────
+// Above floor 50 the Mystic Tower refuses a lone champion: an army must march
+// with them. The required force starts at 500 soldiers on floor 51 and grows to
+// 20,000 by floor 100 — roughly what Champion-tier army upkeep can sustain.
+export const TOWER_TROOP_REQUIREMENT_START_FLOOR = BASE_TOWER_FLOORS + 1;
+
+const TOWER_TROOP_BASE = 500;
+const TOWER_TROOP_TOP_MULTIPLIER = 40;
+
+/** Soldiers needed to challenge the tower at this level, or 0 below floor 51. */
+export function towerTroopRequirement(globalLevel: number): number {
+  const level = Math.max(1, globalLevel);
+  const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
+  if (floor < TOWER_TROOP_REQUIREMENT_START_FLOOR) return 0;
+  const span = MAX_TOWER_FLOOR - TOWER_TROOP_REQUIREMENT_START_FLOOR;
+  const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_TROOP_REQUIREMENT_START_FLOOR) / span);
+  const required = TOWER_TROOP_BASE * Math.pow(TOWER_TROOP_TOP_MULTIPLIER, progress);
+  return Math.round(required / 10) * 10;
+}
+
+/** Apply a tower debuff, never letting a stat drop below 10% of its value. */
+export function applyTowerDebuff<T extends { Str: number; Def: number; Spd: number; Int: number; Luck: number }>(
+  stats: T,
+  debuff: TowerDebuff,
+): T {
+  const drain = (value: number, amount: number) => {
+    const v = Math.max(0, value);
+    return Math.max(Math.round(v * 0.1), Math.round(v - amount));
+  };
+  return {
+    ...stats,
+    Str: drain(stats.Str, debuff.Str),
+    Def: drain(stats.Def, debuff.Def),
+    Spd: drain(stats.Spd, debuff.Spd),
+    Int: drain(stats.Int, debuff.Int),
+    Luck: drain(stats.Luck, debuff.Luck),
   };
 }
 
@@ -151,13 +265,60 @@ export function vaultDailyRate(roomLevel: number): number {
 // Wins are aligned with tower floors (~100 wins per floor) so the ladder is
 // actually completable: the tower grants up to 5,000 wins, and the last rank
 // needs 3,400. The floor gate is the primary pacing control.
-export const RANK_WINS_REQUIRED: number[] = [
+const BASE_RANK_WINS_REQUIRED: number[] = [
   0, 10, 100, 200, 400, 600, 800, 1100, 1400, 1700, 2100, 2500, 2800, 3100, 3400,
 ];
 
-export const RANK_FLOOR_REQUIRED: number[] = [
+const BASE_RANK_FLOOR_REQUIRED: number[] = [
   1, 1, 2, 3, 5, 7, 9, 12, 15, 18, 22, 26, 29, 32, 35,
 ];
+
+// ─── Star ranks (Mythical Legend ★1 … ★100) ──────────────────────────────────
+// Stars are earned in the extended tower (floors 51-100): two per floor, so
+// ★1 unlocks on floor 51 and ★100 on floor 100. Wins are the long game — each
+// star demands quadratically more tower wins than the last, so ★100 needs
+// ~5,000,000 wins (roughly 500 full tower climbs) on top of every floor gate.
+export const STAR_RANK_FIRST_FLOOR = 51;
+export const STAR_RANK_WINS_STEP = 500;
+
+export const RANK_WINS_REQUIRED: number[] = [
+  ...BASE_RANK_WINS_REQUIRED,
+  ...Array.from({ length: 100 }, (_, i) => 3400 + STAR_RANK_WINS_STEP * (i + 1) * (i + 1)),
+];
+
+export const RANK_FLOOR_REQUIRED: number[] = [
+  ...BASE_RANK_FLOOR_REQUIRED,
+  ...Array.from({ length: 100 }, (_, i) => STAR_RANK_FIRST_FLOOR + Math.floor(i / 2)),
+];
+
+// ─── Star ascension costs (★1 … ★100) ────────────────────────────────────────
+// Meeting the win/floor gate is not enough for a star: every ascension above
+// Mythical Legend also consumes gathered resources, scaling with the star so
+// late promotions are a genuine grind across every gathering loop.
+export interface StarRankUpCost {
+  gold: number;
+  craftingMats: number;
+  runes: number;
+  soulShards: number;
+  mysticShards: number;
+}
+
+export function starRankUpCost(star: number): StarRankUpCost {
+  const n = Math.max(1, star);
+  return {
+    gold: 25_000 * n * n,
+    craftingMats: 100 * n,
+    runes: 10 * n,
+    soulShards: 50 * n,
+    mysticShards: 5 * n,
+  };
+}
+
+/** Cost to ascend to `rank`, or null for base (non-star) ranks. */
+export function starRankUpCostForRank(rank: string): StarRankUpCost | null {
+  const star = Number(String(rank).split("★")[1]);
+  return Number.isFinite(star) && star > 0 ? starRankUpCost(star) : null;
+}
 
 /** Rank a player is expected to be at for a given global level (UI/analytics). */
 export function expectedRankIndex(level: number): number {

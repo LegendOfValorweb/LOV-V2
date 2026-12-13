@@ -3,6 +3,8 @@ import { accounts } from "@shared/schema";
 import { eq } from "drizzle-orm";
 import { raceModifiers, playerRanks, type PlayerRank, type PlayerRace } from "../shared/schema";
 import { calculateElementModifier, checkResonance, ELEMENT_MODIFIERS, type ResonanceResult } from "./elemental-resonance";
+// Canonical rank HP table (base ranks + Mythical Legend star ranks).
+import { RANK_BASE_HP } from "@shared/power-calc";
 
 export type CCType = "stun" | "freeze" | "silence";
 
@@ -185,24 +187,6 @@ const RACE_BASE_HP: Record<string, number> = {
   celestial: 90,
   aquatic: 95,
   titan: 140,
-};
-
-const RANK_BASE_HP: Record<string, number> = {
-  "Novice": 0,
-  "Apprentice": 20,
-  "Initiate": 40,
-  "Journeyman": 65,
-  "Adept": 95,
-  "Expert": 130,
-  "Master": 170,
-  "Grandmaster": 220,
-  "Champion": 280,
-  "Overlord": 350,
-  "Sovereign": 430,
-  "Ascendant": 520,
-  "Legend": 620,
-  "Mythic": 740,
-  "Mythical Legend": 880,
 };
 
 export function calculateMaxHP(stats: CombatStats, level: number, race?: string | null, rank?: string | null): number {

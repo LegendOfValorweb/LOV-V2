@@ -58,7 +58,10 @@ const WORLD_BOSS_TEMPLATES = [
   },
 ];
 
-export async function spawnWorldBoss(manual: boolean = false): Promise<WorldBoss> {
+/** The boss absorbs this many full-roster hits before it can fall. */
+export const WORLD_BOSS_ROSTER_HITS = 2;
+
+export async function spawnWorldBoss(manual: boolean = false, rosterDamagePerHit: number = 0): Promise<WorldBoss> {
   const activePlayers = await db.select({ count: sql<number>`count(*)::int` })
     .from(accounts)
     .where(eq(accounts.role, "player"));
@@ -66,8 +69,13 @@ export async function spawnWorldBoss(manual: boolean = false): Promise<WorldBoss
   const playerCount = activePlayers[0]?.count || 1;
   const bossRank: PlayerRank = "Mythic";
   
-  // HP scales massively with player count — requires full server cooperation
-  const totalHp = 1_000_000_000 * Math.max(playerCount, 1);
+  // Size the HP from what the whole roster (players + NPCs) can actually hit
+  // for, so one strong player cannot melt it and every account needs multiple
+  // hits to bring it down. Falls back to the flat per-player pool when a
+  // caller cannot supply a roster estimate.
+  const totalHp = rosterDamagePerHit > 0
+    ? Math.max(1_000, Math.round(rosterDamagePerHit * WORLD_BOSS_ROSTER_HITS))
+    : 1_000_000_000 * Math.max(playerCount, 1);
 
   // Catastrophically overpowered stats to create a true server-wide challenge
   const bossStats = {

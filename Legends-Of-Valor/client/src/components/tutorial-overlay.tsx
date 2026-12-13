@@ -76,7 +76,7 @@ const TUTORIAL_STEPS = [
     title: "The Mystic Tower",
     icon: "🗼",
     content: [
-      "50 floors × 100 levels each. Clear every level on a floor to advance — floor bosses drop powerful runes.",
+      "100 floors × 100 levels each. Clear every level on a floor to advance — floor bosses drop powerful runes.",
       "Gold rewards scale with your rank. Auto-fight battles up to 100 times automatically while you are away.",
       "Soul Shards from the tower are used to upgrade skills and unlock special abilities.",
     ],

@@ -19,7 +19,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { ZoneScene } from "@/components/zone-scene";
 import ZoneNPCPanel from "@/components/zone-npc-panel";
-import { Sword, Shield, Crown, LogOut, ChevronRight, Target, Trophy, Skull, Sparkles, Cat, Check, ArrowLeftRight, Play, Square, Zap } from "lucide-react";
+import { Sword, Shield, Crown, LogOut, ChevronRight, Target, Trophy, Skull, Sparkles, Cat, Check, ArrowLeftRight, Play, Square, Zap, Users } from "lucide-react";
 
 const elementColors: Record<string, string> = {
   Fire: "text-red-500 border-red-500",
@@ -167,14 +167,29 @@ export default function NpcBattle() {
         });
       }
     },
-    onError: () => {
-      toast({ title: "Error", description: "Battle failed", variant: "destructive" });
+    onError: (error: any) => {
+      const raw = String(error?.message ?? "");
+      let description = "Battle failed";
+      const jsonStart = raw.indexOf("{");
+      if (jsonStart >= 0) {
+        try {
+          const body = JSON.parse(raw.slice(jsonStart));
+          if (body?.message || body?.error) description = body.message || body.error;
+        } catch {
+          // keep the generic message
+        }
+      }
+      toast({ title: "Error", description, variant: "destructive" });
     },
   });
 
   const startAutoFight = async () => {
     const count = parseInt(autoFightCount);
     if (isNaN(count) || count < 1) return;
+    if (!currentNpc?.hasTroops) {
+      toast({ title: "Army Required", description: `This floor needs ${Number(currentNpc?.requiredTroops || 0).toLocaleString()} troops in your army`, variant: "destructive" });
+      return;
+    }
     
     setIsAutoFighting(true);
     autoFightRef.current = true;
@@ -208,6 +223,10 @@ export default function NpcBattle() {
       } catch (error) {
         losses++;
         setAutoFightProgress({ current: i + 1, total: count, wins, losses });
+        if (String((error as any)?.message ?? "").includes("Army required")) {
+          toast({ title: "Auto-Fight Stopped", description: "Your army is too small for this floor", variant: "destructive" });
+          break;
+        }
       }
     }
 
@@ -272,6 +291,32 @@ export default function NpcBattle() {
           <div className="max-w-sm mb-6">
             <ZoneNPCPanel zoneId="mystic-tower" />
           </div>
+          {currentNpc?.debuff && (
+            <Card className="mb-6 border-red-500/50 bg-red-500/10">
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-red-400">
+                  <Skull className="w-5 h-5" />
+                  Tower Curse — Floor {currentNpc.floor} drains your stats
+                </CardTitle>
+                <CardDescription className="text-red-300/80">
+                  Every fight above floor 50 starts with these penalties carved out of your build.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-center">
+                  {(["Str", "Def", "Spd", "Int", "Luck"] as const).map((stat) => (
+                    <div key={stat} className="rounded-md bg-background/60 py-2">
+                      <div className="text-xs text-muted-foreground">{stat.toUpperCase()}</div>
+                      <div className="font-bold text-red-400">
+                        -{currentNpc.debuff[stat].toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
           <div className="grid gap-6 md:grid-cols-2 mb-6">
             <Card>
               <CardHeader>
@@ -485,6 +530,25 @@ export default function NpcBattle() {
                 </div>
               )}
 
+              {currentNpc?.requiredTroops > 0 && (
+                <div className={`rounded-md p-3 text-center border ${currentNpc?.hasTroops ? "bg-primary/10 border-primary/40" : "bg-destructive/20 border-destructive/50"}`}>
+                  <div className={`font-semibold flex items-center justify-center gap-2 ${currentNpc?.hasTroops ? "text-primary" : "text-destructive"}`}>
+                    <Users className="w-4 h-4" />
+                    {currentNpc?.hasTroops ? "Army Ready" : "Army Required"}
+                  </div>
+                  <p className="text-sm text-muted-foreground">
+                    Floor {currentNpc.floor} demands at least{" "}
+                    <span className="font-bold text-foreground">{currentNpc.requiredTroops.toLocaleString()}</span> troops.
+                    Your army: {Number(currentNpc.playerTroops || 0).toLocaleString()}
+                  </p>
+                  {!currentNpc?.hasTroops && (
+                    <Button size="sm" variant="outline" className="mt-2" onClick={() => navigate("/barracks")} data-testid="link-barracks">
+                      Recruit Troops
+                    </Button>
+                  )}
+                </div>
+              )}
+
                 <Button 
                   size="lg" 
                   className="w-full" 
@@ -494,7 +558,7 @@ export default function NpcBattle() {
                     }
                     battleMutation.mutate();
                   }}
-                  disabled={battleMutation.isPending || !currentNpc?.canFight || isAutoFighting || statusEffects.some(e => e.type === "stun")}
+                  disabled={battleMutation.isPending || !currentNpc?.canFight || !currentNpc?.hasTroops || isAutoFighting || statusEffects.some(e => e.type === "stun")}
                   data-testid="button-battle"
                 >
                   {battleMutation.isPending ? (
@@ -505,6 +569,11 @@ export default function NpcBattle() {
                     <>
                       <Shield className="w-5 h-5 mr-2" />
                       Rank Required: {currentNpc?.requiredRank}
+                    </>
+                  ) : !currentNpc?.hasTroops ? (
+                    <>
+                      <Users className="w-5 h-5 mr-2" />
+                      Army Required: {Number(currentNpc?.requiredTroops || 0).toLocaleString()} troops
                     </>
                   ) : (
                     <>
@@ -602,7 +671,7 @@ export default function NpcBattle() {
                     variant="outline" 
                     className="w-full" 
                     onClick={startAutoFight}
-                    disabled={!currentNpc?.canFight || battleMutation.isPending}
+                    disabled={!currentNpc?.canFight || !currentNpc?.hasTroops || battleMutation.isPending}
                   >
                     <Play className="w-4 h-4 mr-2" />
                     Start Auto-Fight ({autoFightCount} battles)
@@ -618,8 +687,10 @@ export default function NpcBattle() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2 text-sm text-muted-foreground">
-                <p><strong>50 Floors</strong> - Each floor has 100 NPC levels plus a boss at level 100</p>
+                <p><strong>100 Floors</strong> - Each floor has 100 NPC levels plus a boss at level 100</p>
                 <p><strong>Power Scaling</strong> - NPCs scale with your level, so keep training to stay ahead</p>
+                <p><strong>Tower Curse</strong> - Floors 51-100 drain your Str, Def, Spd, Int and Luck every fight</p>
+                <p><strong>Army Required</strong> - Floors 51-100 demand at least 500 troops from your Barracks, rising to 20,000 by floor 100</p>
                 <p><strong>Boss Fights</strong> - Bosses have max stats and special abilities</p>
                 <p><strong>Elemental Immunity</strong> - Floor 2+ NPCs are immune to certain elements</p>
                 <p><strong>Rewards</strong> - Earn gold, pet exp, and runes (bosses only) from victories</p>

@@ -16,10 +16,34 @@ export type CoreStats = {
   Pot?: number;
 };
 
+import { STAR_RANK_COUNT, starRankName } from "./schema";
+
+// ─── Star ranks (Mythical Legend ★1 … ★100) ───────────────────────────────────
+// The extended tower (floors 51-100) hands out 100 star ranks. Each star
+// compounds on the Mythical Legend bonus so the ladder keeps pace with tower
+// NPCs that ramp up to one trillion power at floor 100.
+export const isStarRank = (rank: string | null | undefined): boolean =>
+  !!rank && rank.startsWith("Mythical Legend ★");
+
+/** 1-100 for a star rank, 0 for anything else. */
+export const starRankLevel = (rank: string | null | undefined): number => {
+  if (!isStarRank(rank)) return 0;
+  const n = Number(String(rank).split("★")[1]);
+  return Number.isFinite(n) ? Math.max(0, Math.min(STAR_RANK_COUNT, n)) : 0;
+};
+
+const starStatBonusPct = (star: number): number =>
+  Math.round((1.96 * Math.pow(1.06, star) - 1) * 100);
+
+const starEntries = (value: (star: number) => number): Record<string, number> =>
+  Object.fromEntries(
+    Array.from({ length: STAR_RANK_COUNT }, (_, i) => [starRankName(i + 1), value(i + 1)]),
+  );
+
 // ─── Rank stat bonus table ────────────────────────────────────────────────────
 // Applied as the FINAL step after base + equipment + pet + guild + prestige.
 // Makes each rank promotion mechanically meaningful in every combat mode.
-// Deliberately modest (0–65%) so early-game content doesn't instantly trivialise.
+// Base ranks are deliberately modest (0–96%); star ranks compound past that.
 export const RANK_STAT_BONUS_PCT: Record<string, number> = {
   "Novice":           0,
   "Apprentice":       3,
@@ -36,6 +60,7 @@ export const RANK_STAT_BONUS_PCT: Record<string, number> = {
   "Legend":          73,
   "Mythic":          84,
   "Mythical Legend": 96,
+  ...starEntries(starStatBonusPct),
 };
 
 // ─── Rank power scores ────────────────────────────────────────────────────────
@@ -57,6 +82,7 @@ export const RANK_POWER_SCORE: Record<string, number> = {
   "Legend":         138,
   "Mythic":         145,
   "Mythical Legend":150,
+  ...starEntries((star) => 150 + 3 * star),
 };
 
 // ─── Rank reward scaling ──────────────────────────────────────────────────────
@@ -78,6 +104,7 @@ export const RANK_REWARD_SCALING: Record<string, number> = {
   "Legend":           4.65,
   "Mythic":           5.30,
   "Mythical Legend":  6.00,
+  ...starEntries((star) => 6 + 0.15 * star),
 };
 
 // ─── Combat mode damage modifiers ─────────────────────────────────────────────
@@ -106,6 +133,7 @@ export const RANK_BASE_HP: Record<string, number> = {
   "Adept": 95,   "Expert": 130,     "Master": 170,    "Grandmaster": 220,
   "Champion": 280, "Overlord": 350, "Sovereign": 430, "Ascendant": 520,
   "Legend": 620, "Mythic": 740,     "Mythical Legend": 880,
+  ...starEntries((star) => 880 + 60 * star),
 };
 
 // ─── Apply rank stat bonus ────────────────────────────────────────────────────
@@ -277,4 +305,25 @@ export const RANK_UNLOCKS: Record<string, string[]> = {
   "Legend":           ["+73% all stats", "Bastion (Base Tier 7)", "Mythic dungeons"],
   "Mythic":           ["+84% all stats", "Heritage rebirths", "Endgame content"],
   "Mythical Legend":  ["+96% all stats", "Eternal Fortress (Base Tier 8)", "Full endgame mastery"],
+  ...Object.fromEntries(
+    Array.from({ length: STAR_RANK_COUNT }, (_, i) => [
+      starRankName(i + 1),
+      [`+${starStatBonusPct(i + 1).toLocaleString()}% all stats`, "Extended tower (floors 51-100)", "Star mastery"],
+    ]),
+  ),
 };
+
+// ─── Gear boost ceiling ───────────────────────────────────────────────────────
+// How far a single gear stat can be trained with training points. Base ranks
+// keep their existing ceilings; star ranks sit above the Legend ceiling and
+// grow 10× per star so endgame gear can keep pace with the extended tower.
+const BASE_RANK_MAX_ITEM_BOOST: Record<string, number> = {
+  "Novice": 999, "Apprentice": 9_999, "Journeyman": 99_999, "Expert": 999_999,
+  "Master": 9_999_999, "Grandmaster": 99_999_999, "Legend": 999_999_999,
+};
+
+export function maxItemStatBoost(rank: string | null | undefined): number {
+  const star = starRankLevel(rank);
+  if (star > 0) return 1_000_000_000 * (1 + star);
+  return BASE_RANK_MAX_ITEM_BOOST[rank ?? "Novice"] ?? 999;
+}
