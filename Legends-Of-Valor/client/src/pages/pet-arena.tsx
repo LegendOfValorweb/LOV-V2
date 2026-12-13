@@ -136,9 +136,10 @@ export default function PetArena() {
 
   const fightMutation = useMutation({
     mutationFn: async (battleId: string) => {
-      return apiRequest("POST", `/api/pet-battles/${battleId}/fight`, {
+      const res = await apiRequest("POST", `/api/pet-battles/${battleId}/fight`, {
         accountId: account!.id,
       });
+      return res.json();
     },
     onSuccess: (result: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "pet-battles"] });
@@ -154,7 +155,8 @@ export default function PetArena() {
 
   const practiceMutation = useMutation({
     mutationFn: async () => {
-      return apiRequest("POST", `/api/pet-arena/practice`, {});
+      const res = await apiRequest("POST", `/api/pet-arena/practice`, {});
+      return res.json();
     },
     onSuccess: (result: any) => {
       setPracticeResult(result);
