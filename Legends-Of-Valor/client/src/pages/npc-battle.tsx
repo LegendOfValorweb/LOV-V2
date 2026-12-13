@@ -120,6 +120,8 @@ export default function NpcBattle() {
     onSuccess: (result) => {
       setBattleResult(result);
       queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "current-npc"] });
+      // Refresh the account so a loss immediately surfaces Ghost State / respawn.
+      refetchAccount();
 
       // Update status effects and pet status
       if (currentNpc?.isBoss || currentNpc?.archetype === "champion") {
@@ -246,6 +248,12 @@ export default function NpcBattle() {
           toast({ title: "Auto-Fight Stopped", description: "Rank requirement not met", variant: "destructive" });
           break;
         }
+
+        // Death ends the run: the player must respawn at base before fighting again.
+        if (!result.won && result.deathPenalty) {
+          toast({ title: "You Died", description: "Return to base to respawn before fighting again.", variant: "destructive" });
+          break;
+        }
         
         await new Promise(resolve => setTimeout(resolve, 300));
       } catch (error) {
@@ -259,6 +267,7 @@ export default function NpcBattle() {
     }
 
     queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "current-npc"] });
+    await refetchAccount();
     setIsAutoFighting(false);
     autoFightRef.current = false;
     

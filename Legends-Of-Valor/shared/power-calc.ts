@@ -323,7 +323,8 @@ const BASE_RANK_MAX_ITEM_BOOST: Record<string, number> = {
 };
 
 export function maxItemStatBoost(rank: string | null | undefined): number {
-  const star = starRankLevel(rank);
-  if (star > 0) return 1_000_000_000 * (1 + star);
+  // Star ranks (above Mythical Legend) have no gear-boost ceiling: training
+  // points are the only limit, so endgame builds can keep pace with the tower.
+  if (starRankLevel(rank) > 0) return Number.POSITIVE_INFINITY;
   return BASE_RANK_MAX_ITEM_BOOST[rank ?? "Novice"] ?? 999;
 }
