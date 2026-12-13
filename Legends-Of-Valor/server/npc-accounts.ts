@@ -389,7 +389,7 @@ export async function initializeNPCAccounts() {
 // follows the same band, so a rival can never out-climb or out-power the players
 // it rivals.
 const NPC_REFERENCE_POWER = 50; // 5 stats × 10 — the level-1 reference player
-const NPC_MAX_FLOOR = 25;       // rivals stay beatable even on a deep player ladder
+const NPC_MAX_FLOOR = 1000;     // rivals climb the full tower, up to floor 1000
 
 interface LadderBand {
   minPower: number;
