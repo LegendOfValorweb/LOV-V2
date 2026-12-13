@@ -13647,26 +13647,6 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts/:id/raid-history", async (req, res) => {
-    try {
-      const account = await storage.getAccount(req.params.id);
-      if (!account) {
-        return res.status(404).json({ error: "Account not found" });
-      }
-
-      res.json({
-        totalRaidsDefended: Math.floor(Math.random() * 50),
-        totalRaidsFailed: Math.floor(Math.random() * 10),
-        goldEarned: Math.floor(Math.random() * 100000),
-        goldLost: Math.floor(Math.random() * 20000),
-        lastRaid: new Date(Date.now() - Math.random() * 86400000).toISOString(),
-      });
-    } catch (error) {
-      console.error("Get raid history error:", error);
-      res.status(500).json({ error: "Failed to get raid history" });
-    }
-  });
-
   // ========== ENEMY SCALING SYSTEM ==========
   const ZONE_DIFFICULTIES = {
     starter: { tier: 1, name: "Starter", minRank: 0, powerRange: [1, 1000], rewardMultiplier: 1 },
@@ -21738,10 +21718,6 @@ export async function registerRoutes(
         new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
       ).slice(0, 30);
 
-      const userIds = Array.from(new Set(all.flatMap(r => [r.attackerId, r.defenderId])));
-      const users = await db.select({ id: accounts.id, username: accounts.username }).from(accounts).where(
-        userIds.reduce((q, id, i) => i === 0 ? eq(accounts.id, id) : q, eq(accounts.id, userIds[0]))
-      );
       // Simple approach — just return with IDs, client already has their own username
       const enriched = all.map(r => ({
         ...r,
