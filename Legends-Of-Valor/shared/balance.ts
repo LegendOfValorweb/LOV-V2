@@ -187,16 +187,20 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
   };
 }
 
-// ─── Extended tower debuffs (floors 51-100) ───────────────────────────────────
+// ─── Extended tower debuffs (floors 51+) ──────────────────────────────────────
 // The Mystic Tower drains challengers above floor 50: every fight starts with
 // penalties carved out of the challenger's OWN stats, so the curse scales with
 // the player instead of falling behind as builds grow. Floor 51 opens by
-// draining 30% of every stat, ramping to 70% by floor 100, which keeps even
-// trillion-power builds fighting for their lives on the top floors.
+// draining 55% of every stat, ramping to the 90% cap (the minimum-stat floor in
+// applyTowerDebuff keeps 10%) by floor 60 and holding there — measured against
+// the real combat engine, an unupgraded billion-power build usually loses from
+// floor 60 on, and only gear, pets and spells carry it further.
 export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
 
-const TOWER_DEBUFF_SHARE_AT_START = 0.3;
-const TOWER_DEBUFF_SHARE_AT_TOP = 0.7;
+const TOWER_DEBUFF_SHARE_AT_START = 0.55;
+const TOWER_DEBUFF_SHARE_AT_TOP = 0.9;
+/** Floor where the curse reaches full strength; it holds at the cap above. */
+export const TOWER_DEBUFF_FULL_FLOOR = 60;
 
 export interface TowerDebuff {
   Str: number;
@@ -219,7 +223,7 @@ export function towerDebuff(
   const level = Math.max(1, globalLevel);
   const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
   if (floor < TOWER_DEBUFF_START_FLOOR) return null;
-  const span = BASE_TOWER_TOP_FLOOR - TOWER_DEBUFF_START_FLOOR;
+  const span = TOWER_DEBUFF_FULL_FLOOR - TOWER_DEBUFF_START_FLOOR;
   const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_DEBUFF_START_FLOOR) / span);
   const share = TOWER_DEBUFF_SHARE_AT_START + (TOWER_DEBUFF_SHARE_AT_TOP - TOWER_DEBUFF_SHARE_AT_START) * progress;
   if (stats) {
