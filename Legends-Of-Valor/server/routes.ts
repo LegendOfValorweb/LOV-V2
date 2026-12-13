@@ -18741,11 +18741,16 @@ export async function registerRoutes(
 
   // Research Lab: refine Mythril Ore into Crafting Mats (consumed by star ascensions).
   app.post("/api/craft/crafting-mats", async (req, res) => {
+    const parsed = z.object({
+      accountId: z.string(),
+      quantity: z.number().int().min(1).max(CRAFTING_MAT_RECIPE.maxBatch),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.message });
+    }
+
     try {
-      const { accountId, quantity } = z.object({
-        accountId: z.string(),
-        quantity: z.number().int().min(1).max(CRAFTING_MAT_RECIPE.maxBatch),
-      }).parse(req.body);
+      const { accountId, quantity } = parsed.data;
 
       const account = await storage.getAccount(accountId);
       if (!account) return res.status(404).json({ error: "Account not found" });
