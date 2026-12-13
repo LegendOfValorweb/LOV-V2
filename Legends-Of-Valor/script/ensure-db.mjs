@@ -100,6 +100,22 @@ const SCHEMA_PATCHES = [
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS recurring_type text NOT NULL DEFAULT 'none'`,
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS last_reset_at timestamp`,
   `ALTER TABLE public.quests ADD COLUMN IF NOT EXISTS is_quick_start boolean NOT NULL DEFAULT false`,
+  // Quest reward payout requests: players ask, admins review the server-side
+  // verification snapshot, and approving pays the quest out exactly once.
+  `CREATE TABLE IF NOT EXISTS public.quest_reward_requests (
+     id varchar PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+     quest_id varchar NOT NULL REFERENCES public.quests(id) ON DELETE CASCADE,
+     assignment_id varchar NOT NULL REFERENCES public.quest_assignments(id) ON DELETE CASCADE,
+     account_id varchar NOT NULL REFERENCES public.accounts(id) ON DELETE CASCADE,
+     status text NOT NULL DEFAULT 'pending',
+     checks jsonb NOT NULL DEFAULT '[]'::jsonb,
+     note text,
+     reviewed_by varchar REFERENCES public.accounts(id),
+     reviewed_at timestamp,
+     created_at timestamp NOT NULL DEFAULT now()
+   )`,
+  `CREATE INDEX IF NOT EXISTS quest_reward_requests_account_idx ON public.quest_reward_requests (account_id)`,
+  `CREATE INDEX IF NOT EXISTS quest_reward_requests_status_idx ON public.quest_reward_requests (status)`,
   // Reforging level on gear (added with the gear/gem overhaul).
   `ALTER TABLE public.inventory_items ADD COLUMN IF NOT EXISTS upgrade_level integer NOT NULL DEFAULT 0`,
   `DO $$ BEGIN

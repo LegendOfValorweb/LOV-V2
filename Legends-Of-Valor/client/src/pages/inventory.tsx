@@ -18,9 +18,11 @@ import {
 } from "@/components/ui/dialog";
 import { Coins, DollarSign, Star } from "lucide-react";
 import type { Item, ItemTier, InventoryItem, Stats } from "@shared/schema";
+import { weaponSlotCount, EXTRA_WEAPON_SLOTS } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { characterSkinArtwork } from "@/lib/skins-data";
 
 const ITEM_TYPE_ICONS: Record<string, string> = {
   weapon: "⚔",
@@ -205,8 +207,11 @@ export default function Inventory() {
     return inventoryItems.filter(item => item.type === activeTab);
   }, [inventoryItems, activeTab]);
 
+  // Weapon Locker level decides how many weapon slots are usable.
+  const weaponSlots = weaponSlotCount(account?.baseRoomLevels?.weapon_locker ?? 1);
+
   const equippedItems = useMemo(() => {
-    if (!account) return { weapon: null, armor: null, accessory1: null, accessory2: null, shield: null };
+    if (!account) return { weapon: null, armor: null, accessory1: null, accessory2: null, shield: null, extraWeapons: [] as Array<{ slot: string; equipped: { item: Item; invItem: InventoryItem } | null }> };
     const usedIds = new Set<string>();
     const findInvItem = (equippedId: string | null | undefined) => {
       if (!equippedId) return null;
@@ -223,14 +228,18 @@ export default function Inventory() {
       accessory1: findInvItem(account.equipped?.accessory1),
       accessory2: findInvItem(account.equipped?.accessory2),
       shield: findInvItem((account.equipped as any)?.shield),
+      extraWeapons: EXTRA_WEAPON_SLOTS.slice(0, Math.max(0, weaponSlots - 1)).map((slot) => ({
+        slot,
+        equipped: findInvItem((account.equipped as any)?.[slot]),
+      })),
     };
-  }, [account, inventory]);
+  }, [account, inventory, weaponSlots]);
 
   const calculatedStats = useMemo(() => {
     const base = account?.stats || { Str: 10, Def: 10, Spd: 10, Int: 10, Luck: 10, Pot: 0 };
     const bonus: Record<string, number> = { Str: 0, Def: 0, Spd: 0, Int: 0, Luck: 0, Pot: 0 };
     Object.values(equippedItems).forEach((equipped) => {
-      if (equipped) {
+      if (equipped && !Array.isArray(equipped)) {
         const { item, invItem } = equipped;
         const boosted = (invItem.stats as Partial<Stats>) || {};
         for (const stat of Object.keys(bonus)) {
@@ -238,6 +247,15 @@ export default function Inventory() {
         }
       }
     });
+    // Extra weapon slots contribute their stats too.
+    for (const entry of equippedItems.extraWeapons) {
+      if (!entry.equipped) continue;
+      const { item, invItem } = entry.equipped;
+      const boosted = (invItem.stats as Partial<Stats>) || {};
+      for (const stat of Object.keys(bonus)) {
+        bonus[stat] += ((item.stats as any)[stat] || 0) + ((boosted as any)[stat] || 0);
+      }
+    }
     if (account?.equippedPetId && accountPets) {
       const equippedPet = accountPets.find((p: any) => p.id === account.equippedPetId);
       if (equippedPet?.stats) {
@@ -260,16 +278,19 @@ export default function Inventory() {
 
   const getPortraitPath = useCallback(() => {
     if (!account) return '/portraits/human_male.png';
-    if (account.equippedCharacterSkin && account.equippedCharacterSkin !== 'default')
-      return `/skins/character/${account.equippedCharacterSkin}.png`;
-    if (account.portrait) {
-      if (account.portrait.startsWith('skins/')) return `/${account.portrait}.png`;
-      if (account.portrait.includes('/')) return account.portrait;
-      return `/portraits/${account.portrait}.png`;
-    }
-    if (account.race && account.gender) return `/portraits/${account.race}_${account.gender}.png`;
-    return '/portraits/human_male.png';
+    const basePortrait = account.portrait
+      ? account.portrait.startsWith('skins/')
+        ? `/${account.portrait}.png`
+        : account.portrait.includes('/')
+          ? account.portrait
+          : `/portraits/${account.portrait}.png`
+      : account.race && account.gender
+        ? `/portraits/${account.race}_${account.gender}.png`
+        : '/portraits/human_male.png';
+    return characterSkinArtwork(account.equippedCharacterSkin, basePortrait).src;
   }, [account]);
+
+  const portraitFilter = characterSkinArtwork(account?.equippedCharacterSkin, '').filter;
 
   const totalValue = useMemo(() => {
     return inventoryItems.reduce((sum, item) => sum + item.price, 0);
@@ -470,6 +491,20 @@ export default function Inventory() {
                       <span className="rpg-slot-icon">🛡</span>
                       <span className="rpg-slot-label">Shield</span>
                     </div>
+                    {/* Extra weapon slots unlocked by the Base Weapon Locker */}
+                    {equippedItems.extraWeapons.map((entry, index) => (
+                      <div
+                        key={entry.slot}
+                        className={cn("rpg-equip-slot", entry.equipped && "rpg-slot-filled rpg-inv-slot-rarity-" + entry.equipped.item.tier)}
+                        onClick={() => entry.equipped ? handleUnequip(entry.slot) : setEquipDialog({ slot: entry.slot, type: "weapon" })}
+                        onMouseEnter={(e) => entry.equipped && handleItemHover(e, entry.equipped.item, entry.equipped.invItem, entry.slot)}
+                        onMouseLeave={handleItemLeave}
+                        title={entry.equipped ? entry.equipped.item.name : `Weapon ${index + 2} (Weapon Locker)`}
+                      >
+                        <span className="rpg-slot-icon">⚔</span>
+                        <span className="rpg-slot-label">Weapon {index + 2}</span>
+                      </div>
+                    ))}
                     <div
                       className={cn("rpg-equip-slot", equippedItems.accessory1 && "rpg-slot-filled rpg-inv-slot-rarity-" + equippedItems.accessory1.item.tier)}
                       onClick={() => equippedItems.accessory1 ? handleUnequip("accessory1") : setEquipDialog({ slot: "accessory1", type: "accessory" })}
@@ -487,6 +522,7 @@ export default function Inventory() {
                       <img
                         src={getPortraitPath()}
                         alt={account.username}
+                        style={{ filter: portraitFilter }}
                         onError={(e) => { (e.target as HTMLImageElement).src = "/portraits/human_male.png"; }}
                       />
                     </div>
@@ -558,7 +594,7 @@ export default function Inventory() {
                     <span style={{ fontFamily: "var(--font-mono)", color: "hsl(45 10% 55%)", width: 40 }}>{STAT_ICONS[stat]} {stat}</span>
                     <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: STAT_COLORS[stat], width: 40 }}>{(account.stats as any)?.[stat] || 10}</span>
                     <div style={{ display: "flex", gap: 2 }}>
-                      {[1, 10, 100, 1_000].map(amt => (
+                      {[1, 10, 100, 1_000, 10_000].map(amt => (
                         <button
                           key={amt}
                           onClick={() => handleTrainStat(stat, amt)}
@@ -938,7 +974,7 @@ export default function Inventory() {
               </div>
               <div className="flex items-center justify-center gap-2">
                 <span className="text-sm text-muted-foreground">Amount:</span>
-                {[1, 10, 100, 1000].map((scale) => (
+                {[1, 10, 100, 1000, 10_000].map((scale) => (
                   <Button key={scale} size="sm" variant={boostScaling === scale ? "default" : "outline"} onClick={() => setBoostScaling(scale)}>+{scale}</Button>
                 ))}
               </div>

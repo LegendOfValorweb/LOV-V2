@@ -13,7 +13,7 @@ import {
 import { useGame } from "@/lib/game-context";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { playerRanks, hasTrainedStats } from "@shared/schema";
+import { playerRanks, hasTrainedStats, weaponSlotCount, MAX_WEAPON_SLOTS } from "@shared/schema";
 import { ZoneScene } from "@/components/zone-scene";
 import { NextMilestoneCard, DailyObjectivesCard } from "@/components/progression-panels";
 import {
@@ -128,7 +128,7 @@ const baseRooms: BaseRoom[] = [
     level: 1,
     maxLevel: 10,
     upgradeCost: 8000,
-    benefits: ["+2 weapon/armor slots per level", "Quick-swap loadouts at level 5"],
+    benefits: ["+2 weapon slots per level (max 8)", "Every equipped weapon adds its stats in combat"],
   },
   {
     id: "rest",
@@ -1527,7 +1527,7 @@ export default function Base() {
                 <>
                   <div className="flex items-center justify-between">
                     <Badge>Level {level} / {maxLevel}</Badge>
-                    <span className="text-sm text-muted-foreground">Slots: {level * 2}</span>
+                    <span className="text-sm text-muted-foreground">Weapon slots: {weaponSlotCount(level)} / {MAX_WEAPON_SLOTS}</span>
                   </div>
                   <Progress value={progress} className="h-2" />
                   <div className="space-y-1">
@@ -1536,6 +1536,25 @@ export default function Base() {
                         <Sparkles className="w-3 h-3 text-primary" />{b}
                       </div>
                     ))}
+                  </div>
+                  <div className="rounded-lg border border-border/60 bg-black/30 p-3 space-y-1">
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Unlocked weapon slots</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.from({ length: MAX_WEAPON_SLOTS }, (_, i) => {
+                        const unlocked = i < weaponSlotCount(level);
+                        return (
+                          <span
+                            key={i}
+                            className={`text-xs px-2 py-1 rounded border ${unlocked ? "border-emerald-600 bg-emerald-950/40 text-emerald-300" : "border-gray-700 bg-black/40 text-gray-500"}`}
+                          >
+                            {unlocked ? "⚔" : "🔒"} Slot {i + 1}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <p className="text-xs text-muted-foreground pt-1">
+                      Equip extra weapons in your Inventory — each one adds its stats in combat.
+                    </p>
                   </div>
                   <Button
                     className="w-full"

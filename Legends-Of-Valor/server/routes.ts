@@ -72,7 +72,7 @@ import {
   getZoneExhaustionInfo,
   getRankRequirementLabel,
 } from "./resource-system";
-import { eq, sql, and, lt, lte, gt, gte, ne, desc, inArray } from "drizzle-orm";
+import { eq, sql, and, lt, lte, gt, gte, ne, desc, inArray, like } from "drizzle-orm";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { getActiveWorldBoss, spawnWorldBoss, recordBossDamage, MAX_ATTACKS_PER_BOSS, getPlayerBossAttackCount } from "./world-boss";
@@ -118,7 +118,11 @@ import {
   leaderboardEntries,
   quests,
   questAssignments,
+  questRewardRequests,
+  usableWeaponSlots,
+  EXTRA_WEAPON_SLOTS,
 } from "@shared/schema";
+import { verifyQuestCompletion, type QuestVerificationSnapshot } from "@shared/quest-verification";
 
 const MAX_PLAYERS = 999999; // Unlimited server capacity
 const MAX_PLAYERS_PER_RACE = 50; // Max 50 players per race
@@ -553,7 +557,9 @@ export async function registerRoutes(
   ): Array<{ id: string; itemId: string; stats?: unknown }> {
     const usedIds = new Set<string>();
     const result: Array<{ id: string; itemId: string; stats?: unknown }> = [];
-    for (const slot of ["weapon", "armor", "accessory1", "accessory2", "shield"]) {
+    // Every equipped slot counts, including the extra weapon slots the Base
+    // Weapon Locker unlocks (weapon2 … weapon8).
+    for (const slot of Object.keys(equipped)) {
       const equippedId = equipped[slot];
       if (!equippedId) continue;
       let item = inventory.find(i => i.id === equippedId && !usedIds.has(i.id));
@@ -1497,9 +1503,18 @@ export async function registerRoutes(
         }
         const normalized: Record<string, string | null> = {};
         const assignedUUIDs = new Set<string>();
-        const equippedSlotKeys: Array<string> = ["weapon", "armor", "accessory1", "accessory2", "shield"];
+        // Extra weapon slots are only usable while the Base Weapon Locker has
+        // unlocked them, so a player cannot equip more weapons than the room allows.
+        const lockerLevel = (((await storage.getAccount(accountId))?.baseRoomLevels || {}) as Record<string, number>).weapon_locker || 1;
+        const allowedWeaponSlots = new Set(usableWeaponSlots(lockerLevel));
+        const equippedSlotKeys: Array<string> = ["weapon", "armor", "accessory1", "accessory2", "shield", ...EXTRA_WEAPON_SLOTS];
         for (const slot of equippedSlotKeys) {
-          const value: string | null = body.equipped[slot];
+          if (slot.startsWith("weapon") && slot !== "weapon" && !allowedWeaponSlots.has(slot)) {
+            // Locked slot: ignore whatever was sent for it rather than storing a dead weapon.
+            normalized[slot] = null;
+            continue;
+          }
+          const value: string | null = (body.equipped as Record<string, string | null>)[slot];
           if (!value) {
             normalized[slot] = null;
           } else if (inventoryById.has(value)) {
@@ -2057,7 +2072,7 @@ export async function registerRoutes(
   app.post("/api/inventory/:id/boost", async (req, res) => {
     try {
       const { stat, amount = 1 } = req.body;
-      const boostAmount = Math.max(1, Math.min(1000, Number(amount) || 1));
+      const boostAmount = Math.max(1, Math.min(10_000, Number(amount) || 1));
       
       if (!["Str", "Int", "Spd", "Luck", "Pot"].includes(stat)) {
         return res.status(400).send("Invalid stat");
@@ -5946,6 +5961,225 @@ export async function registerRoutes(
     }
   });
 
+  // ─── Quest reward requests ─────────────────────────────────────────────────
+  // A player who finished a quest asks an admin to pay it out. The server reads
+  // the quest's objective from its own wording and checks it against persisted
+  // state, so a request only exists when the game itself agrees the objective
+  // is met. The admin reviews that evidence in the admin panel or their inbox.
+  async function buildQuestVerificationSnapshot(accountId: string): Promise<QuestVerificationSnapshot | null> {
+    const account = await storage.getAccount(accountId);
+    if (!account) return null;
+
+    const { fish: fishTable } = await import("@shared/schema");
+    const [pets, birdRows, guildMember, inventory, fishRows, skills, craftRows] = await Promise.all([
+      storage.getPetsByAccount(accountId),
+      db.select({ id: birds.id }).from(birds).where(eq(birds.accountId, accountId)),
+      storage.getGuildMember(accountId),
+      storage.getInventoryByAccount(accountId),
+      db.select({ id: fishTable.id }).from(fishTable).where(eq(fishTable.accountId, accountId)),
+      storage.getPlayerSkills(accountId),
+      db.select({ id: playerClaims.id }).from(playerClaims)
+        .where(and(eq(playerClaims.accountId, accountId), like(playerClaims.claimKey, "craft:%"))),
+    ]);
+
+    return {
+      rank: account.rank || "Novice",
+      gold: Number(account.gold) || 0,
+      wins: account.wins || 0,
+      npcFloor: account.npcFloor || 1,
+      npcLevel: account.npcLevel || 1,
+      pets: pets.length,
+      birds: birdRows.length,
+      guildMember: !!guildMember,
+      heritageCount: account.heritageCount || 0,
+      trainingPoints: Number(account.trainingPoints) || 0,
+      soulShards: Number(account.soulShards) || 0,
+      focusedShards: Number(account.focusedShards) || 0,
+      rubies: Number(account.rubies) || 0,
+      runes: Number(account.runes) || 0,
+      fishCaught: fishRows.length,
+      itemsCrafted: craftRows.length,
+      skills: skills.length,
+      valorTokens: Number(account.valorTokens) || 0,
+      inventoryCount: inventory.length,
+    } as QuestVerificationSnapshot;
+  }
+
+  // Player: my own reward requests (status shown on the Quest page)
+  app.get("/api/accounts/:accountId/quest-reward-requests", async (req, res) => {
+    try {
+      const rows = await db.select().from(questRewardRequests)
+        .where(eq(questRewardRequests.accountId, req.params.accountId))
+        .orderBy(desc(questRewardRequests.createdAt));
+      res.json(rows);
+    } catch {
+      res.status(500).json({ error: "Failed to load reward requests" });
+    }
+  });
+
+  // Player: ask an admin to pay out a completed quest
+  app.post("/api/accounts/:accountId/quests/:questId/request-reward", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const { accountId, questId } = req.params;
+      if (req.user!.id !== accountId && req.user!.role !== "admin") {
+        return res.status(403).json({ error: "You can only request rewards for your own quests" });
+      }
+
+      const quest = await storage.getQuest(questId);
+      if (!quest) return res.status(404).json({ error: "Quest not found" });
+
+      const assignments = await storage.getQuestAssignmentsByQuest(questId);
+      const assignment = assignments.find((a) => a.accountId === accountId);
+      if (!assignment) return res.status(400).json({ error: "Accept the quest before requesting its reward" });
+      if (assignment.status === "rewarded") {
+        return res.status(400).json({ error: "This quest has already been paid out" });
+      }
+
+      // One open request per assignment — a retry returns the existing one.
+      const [existing] = await db.select().from(questRewardRequests)
+        .where(and(eq(questRewardRequests.assignmentId, assignment.id), eq(questRewardRequests.status, "pending")))
+        .limit(1);
+      if (existing) {
+        return res.status(409).json({ error: "You already have a pending request for this quest", request: existing });
+      }
+
+      const snapshot = await buildQuestVerificationSnapshot(accountId);
+      if (!snapshot) return res.status(404).json({ error: "Account not found" });
+
+      const verification = verifyQuestCompletion(quest, snapshot);
+      if (!verification.verified) {
+        return res.status(400).json({
+          error: "Quest completion could not be verified yet",
+          checks: verification.checks,
+        });
+      }
+
+      const [request] = await db.insert(questRewardRequests).values({
+        questId,
+        assignmentId: assignment.id,
+        accountId,
+        status: "pending",
+        checks: verification.checks,
+      }).returning();
+
+      const account = await storage.getAccount(accountId);
+      const rewardText = Object.entries((quest.rewards || {}) as Record<string, number>)
+        .filter(([, value]) => Number(value) > 0)
+        .map(([key, value]) => `${Number(value).toLocaleString()} ${key}`)
+        .join(", ") || "no listed rewards";
+
+      // In-game admin inbox: every admin gets a message they can act on.
+      const admins = (await storage.getAllAccounts()).filter((a) => a.role === "admin");
+      if (admins.length > 0) {
+        await db.insert(playerInbox).values(admins.map((admin) => ({
+          accountId: admin.id,
+          title: `Quest reward request: ${quest.title}`,
+          body: `${account?.username || "A player"} completed "${quest.title}" and asks for the reward (${rewardText}).\n\n`
+            + `Verified automatically:\n${verification.checks.map((c) => `• ${c.label} — ${c.met ? "MET" : "NOT MET"} (${c.detail})`).join("\n")}\n\n`
+            + `Review it in the Admin panel → Quest Rewards.`,
+          category: "update",
+          fromName: "Quest Rewards",
+        })));
+      }
+      broadcastToAdmins("questRewardRequested", { request, quest, playerName: account?.username });
+
+      res.json({ success: true, request, checks: verification.checks });
+    } catch (error) {
+      console.error("Quest reward request failed:", error);
+      res.status(500).json({ error: "Failed to create reward request" });
+    }
+  });
+
+  // Admin: review queue
+  app.get("/api/admin/quest-reward-requests", async (req, res) => {
+    try {
+      const status = String(req.query.status || "pending");
+      const rows = await db.select().from(questRewardRequests)
+        .where(status === "all" ? sql`true` : eq(questRewardRequests.status, status as any))
+        .orderBy(desc(questRewardRequests.createdAt))
+        .limit(100);
+
+      const allQuests = await storage.getAllQuests();
+      const allAccounts = await storage.getAllAccounts();
+      res.json(rows.map((row) => ({
+        ...row,
+        quest: allQuests.find((q) => q.id === row.questId) || null,
+        playerName: allAccounts.find((a) => a.id === row.accountId)?.username || "Unknown",
+      })));
+    } catch {
+      res.status(500).json({ error: "Failed to load reward requests" });
+    }
+  });
+
+  // Admin: approve — pays the quest rewards exactly once
+  app.post("/api/admin/quest-reward-requests/:id/approve", async (req: AuthRequest, res) => {
+    try {
+      const [request] = await db.select().from(questRewardRequests).where(eq(questRewardRequests.id, req.params.id));
+      if (!request) return res.status(404).json({ error: "Request not found" });
+      if (request.status !== "pending") return res.status(400).json({ error: `Request already ${request.status}` });
+
+      const quest = await storage.getQuest(request.questId);
+      if (!quest) return res.status(404).json({ error: "Quest not found" });
+
+      await storage.applyQuestRewards(request.accountId, quest.rewards);
+      await db.update(questAssignments).set({
+        status: "rewarded",
+        completedAt: new Date(),
+        rewardedAt: new Date(),
+      }).where(eq(questAssignments.id, request.assignmentId));
+
+      const [updated] = await db.update(questRewardRequests).set({
+        status: "approved",
+        reviewedBy: req.user!.id,
+        reviewedAt: new Date(),
+      }).where(eq(questRewardRequests.id, request.id)).returning();
+
+      await db.insert(playerInbox).values({
+        accountId: request.accountId,
+        title: `Quest reward paid: ${quest.title}`,
+        body: `An admin approved your reward request. Your rewards for "${quest.title}" have been added to your account.`,
+        category: "update",
+        fromName: "Quest Rewards",
+      });
+      broadcastToPlayer(request.accountId, "questRewardApproved", { quest, rewards: quest.rewards });
+
+      res.json({ success: true, request: updated });
+    } catch (error) {
+      console.error("Approve reward request failed:", error);
+      res.status(500).json({ error: "Failed to approve request" });
+    }
+  });
+
+  // Admin: reject
+  app.post("/api/admin/quest-reward-requests/:id/reject", async (req: AuthRequest, res) => {
+    try {
+      const [request] = await db.select().from(questRewardRequests).where(eq(questRewardRequests.id, req.params.id));
+      if (!request) return res.status(404).json({ error: "Request not found" });
+      if (request.status !== "pending") return res.status(400).json({ error: `Request already ${request.status}` });
+
+      const note = typeof req.body?.note === "string" ? req.body.note.slice(0, 500) : null;
+      const [updated] = await db.update(questRewardRequests).set({
+        status: "rejected",
+        note,
+        reviewedBy: req.user!.id,
+        reviewedAt: new Date(),
+      }).where(eq(questRewardRequests.id, request.id)).returning();
+
+      await db.insert(playerInbox).values({
+        accountId: request.accountId,
+        title: "Quest reward request declined",
+        body: `Your reward request was reviewed and declined.${note ? ` Admin note: ${note}` : " Keep playing the objective and request again."}`,
+        category: "update",
+        fromName: "Quest Rewards",
+      });
+      broadcastToPlayer(request.accountId, "questRewardRejected", { requestId: request.id, note });
+
+      res.json({ success: true, request: updated });
+    } catch {
+      res.status(500).json({ error: "Failed to reject request" });
+    }
+  });
+
   // ==================== GUILD SYSTEM ====================
 
   // Member cap grows with guild level (matches the client: 2 + level * 3)
@@ -7855,6 +8089,93 @@ export async function registerRoutes(
       res.json(opponents);
     } catch (error) {
       res.status(500).json({ error: "Failed to get opponents" });
+    }
+  });
+
+  // Practice battle: a full 3v3 pet arena duel against a scaled NPC handler.
+  // The arena needs two online players for a challenge, which leaves solo
+  // players with a dead screen — practice battles make the arena playable alone.
+  app.post("/api/pet-arena/practice", authMiddleware, async (req: AuthRequest, res) => {
+    try {
+      const accountId = req.user!.id;
+      const account = await storage.getAccount(accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const playerPets = await storage.getPetsByAccount(accountId);
+      if (playerPets.length < 3) {
+        return res.status(400).json({ error: "You need at least 3 pets to enter the arena" });
+      }
+
+      const power = (pet: any) => {
+        const s = (pet.stats || {}) as { Str?: number; Spd?: number; Luck?: number; ElementalPower?: number };
+        return (s.Str || 1) * 2 + (s.Spd || 1) * 1.5 + (s.Luck || 1) * 0.5 + (s.ElementalPower || 1) * 3;
+      };
+
+      // Take the three strongest pets, exactly like a real 3v3 line-up.
+      const team = [...playerPets].sort((a, b) => power(b) - power(a)).slice(0, 3);
+      const teamPower = team.reduce((sum, pet) => sum + power(pet), 0);
+      const averagePower = Math.max(6, teamPower / 3);
+
+      const HANDLER_NAMES = ["Arena Handler Kesh", "Beast Tamer Lyra", "Arena Champion Brann", "Warden of the Pit"];
+      const handlerName = HANDLER_NAMES[Math.floor(Math.random() * HANDLER_NAMES.length)];
+
+      const rounds = [];
+      let playerWins = 0;
+      let handlerWins = 0;
+      for (let i = 0; i < 3; i++) {
+        const pet = team[i];
+        const petPower = power(pet);
+        // The handler scales to the player's team so practice is always a real fight.
+        const handlerPower = averagePower * (0.85 + Math.random() * 0.3);
+        const playerRoll = petPower * (0.8 + Math.random() * 0.4);
+        const handlerRoll = handlerPower * (0.8 + Math.random() * 0.4);
+        const won = playerRoll >= handlerRoll;
+        if (won) playerWins += 1; else handlerWins += 1;
+        rounds.push({
+          round: i + 1,
+          petName: pet.name,
+          petPower: Math.round(petPower),
+          opponentPower: Math.round(handlerPower),
+          winner: won ? "player" : "handler",
+        });
+      }
+
+      const victory = playerWins > handlerWins;
+      const draw = playerWins === handlerWins;
+
+      // Rewards: pet EXP for the team, plus a rank-scaled gold purse on a win.
+      const petExpGain = victory ? 60 : draw ? 35 : 20;
+      await Promise.all(team.map((pet) => storage.updatePet(pet.id, {
+        exp: ((pet as any).exp || 0) + petExpGain,
+      } as any)));
+
+      const goldReward = victory ? Math.max(50, Math.round(scaleGoldReward(battleGold(1), account.rank) * 0.4)) : 0;
+      if (goldReward > 0) {
+        await storage.updateAccount(accountId, { gold: Number(account.gold) + goldReward } as any);
+        evictAccountCache(accountId);
+      }
+
+      const message = draw
+        ? "The practice bout ended in a draw — no purse awarded."
+        : victory
+          ? `Victory over ${handlerName}! +${goldReward.toLocaleString()} gold and +${petExpGain} pet EXP.`
+          : `${handlerName} won this bout. Your pets still gained +${petExpGain} EXP.`;
+
+      res.json({
+        success: true,
+        victory,
+        draw,
+        handlerName,
+        rounds,
+        playerWins,
+        handlerWins,
+        goldReward,
+        petExpGain,
+        message,
+      });
+    } catch (error) {
+      console.error("Pet arena practice failed:", error);
+      res.status(500).json({ error: "Practice battle failed" });
     }
   });
 
@@ -10514,7 +10835,7 @@ export async function registerRoutes(
       const schema = z.object({
         accountId: z.string(),
         stat: z.enum(["Str", "Spd", "Luck", "ElementalPower"]),
-        amount: z.number().min(1).max(100),
+        amount: z.number().min(1).max(10_000),
       });
       const { accountId, stat, amount } = schema.parse(req.body);
       
@@ -13326,26 +13647,6 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/accounts/:id/raid-history", async (req, res) => {
-    try {
-      const account = await storage.getAccount(req.params.id);
-      if (!account) {
-        return res.status(404).json({ error: "Account not found" });
-      }
-
-      res.json({
-        totalRaidsDefended: Math.floor(Math.random() * 50),
-        totalRaidsFailed: Math.floor(Math.random() * 10),
-        goldEarned: Math.floor(Math.random() * 100000),
-        goldLost: Math.floor(Math.random() * 20000),
-        lastRaid: new Date(Date.now() - Math.random() * 86400000).toISOString(),
-      });
-    } catch (error) {
-      console.error("Get raid history error:", error);
-      res.status(500).json({ error: "Failed to get raid history" });
-    }
-  });
-
   // ========== ENEMY SCALING SYSTEM ==========
   const ZONE_DIFFICULTIES = {
     starter: { tier: 1, name: "Starter", minRank: 0, powerRange: [1, 1000], rewardMultiplier: 1 },
@@ -14064,7 +14365,23 @@ export async function registerRoutes(
       const categoryItems = COSMETICS_SHOP[category as keyof typeof COSMETICS_SHOP];
       if (!categoryItems) return res.status(400).json({ error: "Invalid category" });
 
-      const skin = categoryItems.find((s: any) => s.id === skinId);
+      // Character skins also come from the shared wardrobe (race + universal
+      // skins), which is far larger than the legacy shop list. Look there before
+      // declaring the skin unknown, so every skin the shop displays can be bought.
+      const { getSkinById } = await import("@/lib/skins-data");
+      let skin: any = categoryItems.find((s: any) => s.id === skinId);
+      if (!skin && category === "character") {
+        const wardrobeSkin = getSkinById(skinId);
+        if (wardrobeSkin) {
+          skin = {
+            id: wardrobeSkin.id,
+            name: wardrobeSkin.name,
+            rarity: wardrobeSkin.rarity,
+            skinTicketCost: 0,
+            rubyPrice: wardrobeSkin.rubyPrice,
+          };
+        }
+      }
       if (!skin) return res.status(404).json({ error: "Skin not found" });
 
       // Check if already owned
@@ -14120,8 +14437,13 @@ export async function registerRoutes(
 
       const fullSkinId = `${category}_${skinId}`;
       const ownedSkins = account.unlockedSkins || [];
-      
-      if (skinId !== "default" && !ownedSkins.includes(fullSkinId)) {
+
+      // Free skins (the default "Original" look) are always equippable.
+      const { getSkinById } = await import("@/lib/skins-data");
+      const wardrobeSkin = category === "character" ? getSkinById(skinId) : undefined;
+      const isFree = !!wardrobeSkin && wardrobeSkin.rubyPrice === 0;
+
+      if (skinId !== "default" && !isFree && !ownedSkins.includes(fullSkinId)) {
         return res.status(400).json({ error: "You don't own this skin" });
       }
 
@@ -14129,8 +14451,11 @@ export async function registerRoutes(
       const updates: any = {};
       if (category === "character") {
         updates.equippedCharacterSkin = skinId;
-        // Update portrait to show the skin (format: skins/skinId.png)
-        if (skinId !== "default") {
+        // Only legacy skins ship a portrait PNG. Wardrobe skins are recolours
+        // of the race portrait, so keep the race portrait and let the client
+        // apply the skin's colour filter.
+        const hasPortraitArtwork = COSMETICS_SHOP.character.some((s: any) => s.id === skinId);
+        if (skinId !== "default" && hasPortraitArtwork) {
           updates.portrait = `skins/${skinId}`;
         } else {
           // Reset to race/gender portrait
@@ -14349,6 +14674,37 @@ export async function registerRoutes(
               });
               grantedItems.push(`Title: ${item.name}`);
             }
+            break;
+          }
+
+          case "material": {
+            // Real resource items go straight into the inventory, exactly like a
+            // gathered drop, so reforging and gem forging can consume them.
+            for (let n = 0; n < item.amount; n++) {
+              await storage.addToInventory({
+                accountId,
+                itemId: item.itemId,
+                stats: {},
+                purchasedAt: new Date(),
+              } as any);
+            }
+            grantedItems.push(valorItemLabel(item));
+            break;
+          }
+
+          case "gem": {
+            const def = GEM_BY_ID[item.gemId];
+            if (!def) throw new Error(`Unknown gem ${item.gemId}`);
+            for (let n = 0; n < item.amount; n++) {
+              await db.insert(inventoryItems).values({
+                accountId,
+                itemId: gemItemId(def.id),
+                stats: {},
+                sockets: 0,
+                gems: [],
+              });
+            }
+            grantedItems.push(valorItemLabel(item));
             break;
           }
 
@@ -18044,6 +18400,9 @@ export async function registerRoutes(
     try {
       const { accountId, recipeId } = req.body;
       const newItem = await craftItem(accountId, recipeId);
+      await db.insert(playerClaims)
+        .values({ accountId, claimKey: `craft:${crypto.randomUUID()}`, gold: 0 })
+        .onConflictDoNothing();
 
       // Honour Hall: First craft
       const crafter = await storage.getAccount(accountId);
@@ -18651,6 +19010,10 @@ export async function registerRoutes(
       const { recipeId } = req.body;
       if (!recipeId) return res.status(400).json({ error: "Recipe ID required" });
       const newItem = await craftItem(req.user!.id, recipeId);
+      // Ledger entry so quest verification can see that this player has crafted.
+      await db.insert(playerClaims)
+        .values({ accountId: req.user!.id, claimKey: `craft:${crypto.randomUUID()}`, gold: 0 })
+        .onConflictDoNothing();
       res.json(newItem);
     } catch (error: any) {
       res.status(400).json({ error: error.message });
@@ -21355,10 +21718,6 @@ export async function registerRoutes(
         new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
       ).slice(0, 30);
 
-      const userIds = Array.from(new Set(all.flatMap(r => [r.attackerId, r.defenderId])));
-      const users = await db.select({ id: accounts.id, username: accounts.username }).from(accounts).where(
-        userIds.reduce((q, id, i) => i === 0 ? eq(accounts.id, id) : q, eq(accounts.id, userIds[0]))
-      );
       // Simple approach — just return with IDs, client already has their own username
       const enriched = all.map(r => ({
         ...r,

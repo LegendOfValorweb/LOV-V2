@@ -33,6 +33,8 @@ export type ValorPackCategory =
   | "crafting"
   | "guild"
   | "arena"
+  | "materials"
+  | "gems"
   | "legendary";
 
 export const VALOR_PACK_CATEGORIES: { id: ValorPackCategory; label: string }[] = [
@@ -45,6 +47,8 @@ export const VALOR_PACK_CATEGORIES: { id: ValorPackCategory; label: string }[] =
   { id: "crafting", label: "Crafting" },
   { id: "guild", label: "Guild" },
   { id: "arena", label: "Arena" },
+  { id: "materials", label: "Materials" },
+  { id: "gems", label: "Gems" },
   { id: "legendary", label: "Legendary" },
 ];
 
@@ -72,7 +76,9 @@ export type ValorPackItem =
   | { kind: "skin"; category: SkinCategory; skinId: string; name: string }
   | { kind: "title"; titleId: string; name: string }
   | { kind: "guildGold"; amount: number }
-  | { kind: "vipDays"; days: number };
+  | { kind: "vipDays"; days: number }
+  | { kind: "material"; itemId: string; name: string; amount: number }
+  | { kind: "gem"; gemId: string; name: string; amount: number };
 
 export interface ValorPack {
   id: string;
@@ -152,6 +158,10 @@ export function valorItemLabel(item: ValorPackItem): string {
       return `${num(item.amount)} Gold to Guild Bank`;
     case "vipDays":
       return `VIP Status (${item.days} days)`;
+    case "material":
+      return `${num(item.amount)}× ${item.name}`;
+    case "gem":
+      return `${num(item.amount)}× ${item.name}`;
   }
 }
 
@@ -568,6 +578,104 @@ const PACK_CATALOG: ValorPack[] = [
       { kind: "petEgg", egg: "mythic", amount: 3 },
       { kind: "soulGins", amount: 3_000 },
       { kind: "beakCoins", amount: 1_000 },
+    ],
+  },
+  // ─── Materials & gems — advancement for players who buy their way forward ──
+  {
+    id: "materials_ore_run",
+    name: "Ore Run",
+    category: "materials",
+    description: "Iron and silver ore for reforging and gem forging, plus the gold to pay the forge.",
+    priceValor: 499,
+    items: [
+      { kind: "material", itemId: "iron_ore", name: "Iron Ore", amount: 40 },
+      { kind: "material", itemId: "silver_ore", name: "Silver Ore", amount: 15 },
+      { kind: "gold", amount: 3_000 },
+    ],
+  },
+  {
+    id: "materials_deep_vein",
+    name: "Deep Vein Shipment",
+    category: "materials",
+    description: "A bulk ore shipment including mythril and a chrono crystal for the final reforge.",
+    priceValor: 1_999,
+    items: [
+      { kind: "material", itemId: "iron_ore", name: "Iron Ore", amount: 150 },
+      { kind: "material", itemId: "silver_ore", name: "Silver Ore", amount: 60 },
+      { kind: "material", itemId: "mythril_ore", name: "Mythril Ore", amount: 20 },
+      { kind: "craftingMats", amount: 100 },
+      { kind: "gold", amount: 8_000 },
+    ],
+  },
+  {
+    id: "materials_forge_mountain",
+    name: "Forge Mountain",
+    category: "materials",
+    description: "Everything a forge needs for a whole season of reforging and gem cutting.",
+    priceValor: 4_999,
+    items: [
+      { kind: "material", itemId: "iron_ore", name: "Iron Ore", amount: 400 },
+      { kind: "material", itemId: "silver_ore", name: "Silver Ore", amount: 160 },
+      { kind: "material", itemId: "mythril_ore", name: "Mythril Ore", amount: 60 },
+      { kind: "material", itemId: "chrono_crystal", name: "Chrono Crystal", amount: 3 },
+      { kind: "craftingMats", amount: 300 },
+      { kind: "gold", amount: 20_000 },
+    ],
+  },
+  {
+    id: "gems_lesser_cache",
+    name: "Lesser Gem Cache",
+    category: "gems",
+    description: "A starter set of forged gems — socket them into reforged gear for instant power.",
+    priceValor: 499,
+    items: [
+      { kind: "gem", gemId: "lesser_ruby", name: "Lesser Ruby of Wrath", amount: 1 },
+      { kind: "gem", gemId: "lesser_sapphire", name: "Lesser Sapphire of Insight", amount: 1 },
+      { kind: "gold", amount: 1_000 },
+    ],
+  },
+  {
+    id: "gems_greater_cache",
+    name: "Greater Gem Cache",
+    category: "gems",
+    description: "Greater gems across several stats, with runes to reforge the host gear.",
+    priceValor: 1_999,
+    items: [
+      { kind: "gem", gemId: "greater_amethyst", name: "Greater Amethyst of Power", amount: 2 },
+      { kind: "gem", gemId: "greater_obsidian", name: "Greater Obsidian Bulwark", amount: 1 },
+      { kind: "gem", gemId: "greater_bloodstone", name: "Greater Bloodstone", amount: 1 },
+      { kind: "runes", amount: 15 },
+      { kind: "gold", amount: 4_000 },
+    ],
+  },
+  {
+    id: "gems_flawless_cache",
+    name: "Flawless Gem Vault",
+    category: "gems",
+    description: "The strongest gems in the game, ready to socket into your best weapon.",
+    priceValor: 4_999,
+    items: [
+      { kind: "gem", gemId: "flawless_void", name: "Flawless Void Prism", amount: 2 },
+      { kind: "gem", gemId: "flawless_genesis", name: "Flawless Genesis Heart", amount: 1 },
+      { kind: "gem", gemId: "flawless_void", name: "Flawless Void Prism", amount: 1 },
+      { kind: "runes", amount: 40 },
+      { kind: "gold", amount: 12_000 },
+    ],
+  },
+  {
+    id: "gems_gemlord",
+    name: "Gemlord's Hoard",
+    category: "gems",
+    description: "A full socket set of flawless gems plus the materials to keep forging more.",
+    priceValor: 9_999,
+    bestValue: true,
+    items: [
+      { kind: "gem", gemId: "flawless_void", name: "Flawless Void Prism", amount: 3 },
+      { kind: "gem", gemId: "flawless_genesis", name: "Flawless Genesis Heart", amount: 2 },
+      { kind: "gem", gemId: "flawless_void", name: "Flawless Void Prism", amount: 2 },
+      { kind: "craftingMats", amount: 500 },
+      { kind: "runes", amount: 100 },
+      { kind: "gold", amount: 30_000 },
     ],
   },
   {
