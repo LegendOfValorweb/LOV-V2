@@ -19,6 +19,7 @@ import {
 import { Coins, DollarSign, Star } from "lucide-react";
 import type { Item, ItemTier, InventoryItem, Stats } from "@shared/schema";
 import { weaponSlotCount, EXTRA_WEAPON_SLOTS } from "@shared/schema";
+import { maxItemStatBoost, isStarRank } from "@shared/power-calc";
 import { cn } from "@/lib/utils";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -131,7 +132,6 @@ export default function Inventory() {
   const [boostScaling, setBoostScaling] = useState(1);
   const [sellDialog, setSellDialog] = useState<{ inventoryItem: InventoryItem; item: Item } | null>(null);
   const [isSelling, setIsSelling] = useState(false);
-  const [isTrainingStat, setIsTrainingStat] = useState(false);
   const [activeTab, setActiveTab] = useState<"all" | "weapon" | "armor" | "accessory" | "shield" | "resource" | "gem">("all");
   const [gemForgeOpen, setGemForgeOpen] = useState(false);
   const [upgradeDialog, setUpgradeDialog] = useState<InventoryItem | null>(null);
@@ -163,15 +163,9 @@ export default function Inventory() {
   });
 
   const SELL_RANKS = ["Journeyman", "Expert", "Master", "Grandmaster", "Legend", "Elite"];
-  const canSell = account ? SELL_RANKS.includes(account.rank) : false;
+  const canSell = account ? SELL_RANKS.includes(account.rank) || isStarRank(account.rank) : false;
 
-  const maxBoostByRank = useMemo(() => {
-    const rankMaxBoost: Record<string, number> = {
-      "Novice": 999, "Apprentice": 9999, "Journeyman": 99999, "Expert": 999999,
-      "Master": 9999999, "Grandmaster": 99999999, "Legend": 999999999, "Elite": 9999999999,
-    };
-    return rankMaxBoost[account?.rank || "Novice"] || 999;
-  }, [account?.rank]);
+  const maxBoostByRank = useMemo(() => maxItemStatBoost(account?.rank), [account?.rank]);
 
   const inventoryItems = useMemo(() => {
     return inventory
@@ -406,26 +400,6 @@ export default function Inventory() {
     }
   };
 
-  const handleTrainStat = async (stat: string, amount: number) => {
-    if (!account) return;
-    const tpCost = amount * 10;
-    if ((account.trainingPoints || 0) < tpCost) {
-      toast({ title: "Insufficient Training Points", description: `You need ${tpCost} TP.`, variant: "destructive" });
-      return;
-    }
-    setIsTrainingStat(true);
-    try {
-      const res = await apiRequest("POST", `/api/accounts/${account.id}/train-stat`, { stat, amount });
-      const updatedAccount = await res.json();
-      setAccount(updatedAccount);
-      toast({ title: "Stat Trained!", description: `+${amount} ${stat} for ${tpCost} TP.` });
-    } catch (error) {
-      toast({ title: "Training Failed", description: "Could not train stat.", variant: "destructive" });
-    } finally {
-      setIsTrainingStat(false);
-    }
-  };
-
   const handleItemHover = useCallback((e: React.MouseEvent, item: Item, invItem?: InventoryItem, slot?: string) => {
     setHoveredItem({ item, invItem: invItem || undefined, pos: { x: e.clientX, y: e.clientY }, slot });
   }, []);
@@ -450,7 +424,6 @@ export default function Inventory() {
   }
 
   const capPercent = carryCapacity ? Math.min(100, (carryCapacity.currentWeight / carryCapacity.maxCapacity) * 100) : 0;
-  const maxTrainAmount = Math.floor((account.trainingPoints || 0) / 10);
   const capClass = carryCapacity?.isFull ? "rpg-cap-full" : capPercent > 80 ? "rpg-cap-warn" : "rpg-cap-ok";
 
   const emptySlotCount = Math.max(0, 24 - filteredInventoryItems.length);
@@ -587,43 +560,9 @@ export default function Inventory() {
             </div>
 
             <div className="rpg-inv-panel">
-              <div className="rpg-inv-panel-header">🏋 Train Stats</div>
-              <div style={{ padding: 8 }}>
-                {["Str", "Def", "Spd", "Int", "Luck"].map(stat => (
-                  <div key={stat} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "3px 4px", fontSize: "0.7rem" }}>
-                    <span style={{ fontFamily: "var(--font-mono)", color: "hsl(45 10% 55%)", width: 40 }}>{STAT_ICONS[stat]} {stat}</span>
-                    <span style={{ fontFamily: "var(--font-mono)", fontWeight: 700, color: STAT_COLORS[stat], width: 40 }}>{(account.stats as any)?.[stat] || 10}</span>
-                    <div style={{ display: "flex", gap: 2 }}>
-                      {[1, 10, 100, 1_000, 10_000].map(amt => (
-                        <button
-                          key={amt}
-                          onClick={() => handleTrainStat(stat, amt)}
-                          disabled={isTrainingStat || (account.trainingPoints || 0) < amt * 10}
-                          style={{
-                            padding: "2px 6px", fontSize: "0.55rem", fontFamily: "var(--font-mono)",
-                            background: "hsl(240 8% 16%)", border: "1px solid hsl(240 8% 25%)", borderRadius: 2,
-                            color: (account.trainingPoints || 0) >= amt * 10 ? "hsl(45 10% 80%)" : "hsl(45 10% 35%)",
-                            cursor: (account.trainingPoints || 0) >= amt * 10 && !isTrainingStat ? "pointer" : "not-allowed",
-                          }}
-                        >
-                          +{amt}
-                        </button>
-                      ))}
-                      <button
-                        onClick={() => handleTrainStat(stat, maxTrainAmount)}
-                        disabled={isTrainingStat || maxTrainAmount < 1}
-                        style={{
-                          padding: "2px 6px", fontSize: "0.55rem", fontFamily: "var(--font-mono)",
-                          background: "hsl(240 8% 16%)", border: "1px solid hsl(240 8% 25%)", borderRadius: 2,
-                          color: maxTrainAmount >= 1 ? "hsl(45 10% 80%)" : "hsl(45 10% 35%)",
-                          cursor: maxTrainAmount >= 1 && !isTrainingStat ? "pointer" : "not-allowed",
-                        }}
-                      >
-                        MAX
-                      </button>
-                    </div>
-                  </div>
-                ))}
+              <div className="rpg-inv-panel-header">🏋 Training</div>
+              <div style={{ padding: "8px 10px", fontSize: "0.62rem", fontFamily: "var(--font-mono)", color: "hsl(45 10% 55%)", lineHeight: 1.5 }}>
+                Training points no longer train base stats. Spend them on gear boosts, pets and skills.
               </div>
             </div>
           </div>

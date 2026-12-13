@@ -21,8 +21,8 @@ import {
   SERVER_ACHIEVEMENT_DEFS,
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
-import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST } from "@shared/balance";
+import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -33,7 +33,7 @@ import { gearCombatBonuses, type EquippedGearRow } from "@shared/gear-bonuses";
 import { insertAccountSchema, insertInventoryItemSchema, playerRanks, playerStatsSchema, equippedSchema, insertEventSchema, insertChallengeSchema, challenges as challengesTable, petElements, type GuildBank, type GuildBuff, playerRaces, playerGenders, raceModifiers, accounts, type CombatLogEntry, calculateCarryCapacity, ITEM_WEIGHT_BY_TIER, FISH_WEIGHT_BY_RARITY, RESOURCE_WEIGHT_BY_RARITY, MAX_HERITAGE_REBIRTHS, HERITAGE_BONUS_PER_REBIRTH, HERITAGE_TITLES, monsterSpawnLog, BASE_TIER_COSTS, BASE_TIER_NAMES, BASE_TIER_RANK_REQUIREMENTS, ROOM_MAX_LEVEL_BY_TIER, OFFLINE_TRAINING_XP_PER_HOUR, VAULT_INTEREST_RATE, VAULT_MAX_GOLD, ROOM_UPGRADE_BASE_COST, DAILY_CATCH_LIMIT_BY_RANK, PET_FEED_CAP_BY_RANK, getRodForRank, FISH_SELL_PRICES, FISH_PET_STAT_GAIN, FISH_CRAFTING_MATERIAL, GUILD_DUNGEON_TIERS, GUILD_PERKS, guilds as guildsTable, valorpediaDiscoveries, valorpediaMilestonesClaimed, VALORPEDIA_ENTRIES, VALORPEDIA_MILESTONES, valorpediaCategories, playerTitles, PET_MUTATION_TRAITS, PET_MUTATION_CHANCE, PET_COOKING_RECIPES, PET_REVIVE_CONSUMABLE_COST, type PetMutationTrait, ZONE_DUNGEON_CONFIGS, getZoneDungeonConfig, zoneDungeonRuns, ZONE_DUNGEON_RANK_INDEX, guildQuests, guildQuestContributions, insertGuildQuestSchema, insertGuildQuestContributionSchema, tournamentBetting, shards, shardTypes, shardEvents, hellZoneSessions, hellZoneParticipants, zoneConquests, bounties, zoneNpcProgress, coopSessions, type CoopChatMessage, worldBosses, worldBossDamage, inventoryItems, playerSkills, casinoHistory, skillTreeNodes, playerModifiers, prestigeHistory, playerSnapshots, dimensionPortals, dimensionRuns, armies, armyRaids, armyTrainingQueue, playerQuests, worldEvents, playerClaims, playerInbox, hasTrainedStats } from "@shared/schema";
 import { ZONE_NPCS, getZoneNPC, calculateNPCStats, calculateNPCRewards } from "@shared/zone-npcs";
 import { z } from "zod";
-import type { Account, Event, Challenge, PlayerRace, PlayerGender } from "@shared/schema";
+import type { Account, Event, Challenge, PlayerRace, PlayerGender, PlayerRank } from "@shared/schema";
 import {
   calculateRepairCost,
   calculateAuctionListingFee,
@@ -1408,54 +1408,13 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/accounts/:id/train-stat", async (req, res) => {
-    try {
-      const schema = z.object({
-        stat: z.enum(["Str", "Def", "Spd", "Int", "Luck"]),
-        // Packs grant training points on the reference curve (millions at the
-        // top tiers), so a single training request must be able to spend them.
-        amount: z.number().int().positive().max(50_000_000),
-      });
-      const { stat, amount } = schema.parse(req.body);
-      
-      const account = await storage.getAccount(req.params.id);
-      if (!account) {
-        return res.status(404).json({ error: "Account not found" });
-      }
-      
-      const tpCost = amount * 10;
-      if ((account.trainingPoints || 0) < tpCost) {
-        return res.status(400).json({ 
-          error: "Insufficient Training Points",
-          required: tpCost,
-          available: account.trainingPoints || 0
-        });
-      }
-      
-      const currentStats = (account.stats as any) || { Str: 10, Def: 10, Spd: 10, Int: 10, Luck: 10, Pot: 0 };
-      const newStats = {
-        ...currentStats,
-        [stat]: (currentStats[stat] || 10) + amount
-      };
-      
-      const updatedAccount = await storage.updateAccount(req.params.id, {
-        stats: newStats,
-        trainingPoints: (account.trainingPoints || 0) - tpCost
-      });
-      
-      if (updatedAccount && updatedAccount.role === "player") {
-        const { password: _, ...safeAccount } = updatedAccount;
-        broadcastToAdmins("playerUpdate", safeAccount);
-      }
-      
-      res.json(updatedAccount);
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: "Invalid request", details: error.errors });
-      }
-      console.error("Train stat error:", error);
-      res.status(500).json({ error: "Failed to train stat" });
-    }
+  // Base stats are no longer purchasable with training points: TP now goes into
+  // gear boosts, pets and skills. The endpoint stays so older clients get a
+  // clear answer instead of a silent failure.
+  app.post("/api/accounts/:id/train-stat", (_req, res) => {
+    res.status(400).json({
+      error: "Training points can no longer be used on base stats. Spend them on gear, pets or skills instead.",
+    });
   });
 
   app.patch("/api/accounts/:id", optionalAuthMiddleware, async (req: AuthRequest, res) => {
@@ -1472,7 +1431,7 @@ export async function registerRoutes(
         pets: z.array(z.string()).optional(),
         stats: playerStatsSchema.optional(),
         equipped: equippedSchema.optional(),
-        rank: z.enum(playerRanks).optional(),
+        rank: z.enum(playerRanks as unknown as [PlayerRank, ...PlayerRank[]]).optional(),
         // wins/losses are server-authoritative for players: only an admin
         // session may set them (the admin player editor does).
         wins: z.number().int().min(0).optional(),
@@ -2089,18 +2048,8 @@ export async function registerRoutes(
         return res.status(400).send("Insufficient training points");
       }
 
-      // Rank-based max boost limits
-      const rankMaxBoost: Record<string, number> = {
-        "Novice": 999,
-        "Apprentice": 9999,
-        "Journeyman": 99999,
-        "Expert": 999999,
-        "Master": 9999999,
-        "Grandmaster": 99999999,
-        "Legend": 999999999,
-        "Elite": 9999999999,
-      };
-      const maxBoost = rankMaxBoost[account.rank] || 999;
+      // Rank-based max boost limits (shared with the client; star ranks included)
+      const maxBoost = maxItemStatBoost(account.rank);
 
       const currentStats = (item.stats as any) || {};
       const currentValue = currentStats[stat] || 0;
@@ -4623,7 +4572,7 @@ export async function registerRoutes(
       const floor = parseInt(req.params.floor);
       const level = parseInt(req.params.level);
       
-      if (floor < 1 || floor > 50 || level < 1 || level > 100) {
+      if (floor < 1 || floor > MAX_TOWER_FLOOR || level < 1 || level > 100) {
         return res.status(400).json({ error: "Invalid floor or level" });
       }
       
@@ -4692,7 +4641,10 @@ export async function registerRoutes(
     if (globalLevel <= 9000) return "Ascendant"; // Floors 81-90 (index 11)
     if (globalLevel <= 9500) return "Legend"; // Floors 91-95 (index 12)
     if (globalLevel <= 9900) return "Mythic"; // Floors 96-99 (index 13)
-    return "Mythical Legend"; // Floor 100 (index 14)
+    // Extended tower (floors 51-100): gate each floor on the star rank the
+    // ladder expects one floor earlier, so a floor never demands a rank that
+    // can only be earned by clearing it.
+    return playerRanks[expectedRankIndex(globalLevel - 100)] ?? "Mythical Legend";
   };
   
   // Challenge NPC

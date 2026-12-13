@@ -36,7 +36,7 @@ export const accountRoles = ["player", "admin"] as const;
 export type AccountRole = typeof accountRoles[number];
 
 // V2: Expanded 15-rank system with quintillion-safe power scaling
-export const playerRanks = [
+export const BASE_PLAYER_RANKS = [
   "Novice",           // Rank 1 - Beginner tier (1-10K power)
   "Apprentice",       // Rank 2
   "Initiate",         // Rank 3
@@ -51,8 +51,22 @@ export const playerRanks = [
   "Ascendant",        // Rank 12
   "Legend",           // Rank 13 - Legendary tier (10T-9Q power)
   "Mythic",           // Rank 14
-  "Mythical Legend",  // Rank 15 - Max rank
+  "Mythical Legend",  // Rank 15 - max of the base ladder
 ] as const;
+
+// After Mythical Legend the ladder continues with 100 star ranks
+// (Mythical Legend ★1 … ★100), earned in the extended tower (floors 51-100).
+// Stars are appended so every base rank keeps its existing index.
+export const STAR_RANK_COUNT = 100;
+export const starRankName = (star: number): `Mythical Legend ★${number}` => `Mythical Legend ★${star}`;
+
+const starPlayerRanks = Array.from({ length: STAR_RANK_COUNT }, (_, i) => starRankName(i + 1));
+
+export const playerRanks: readonly (
+  | (typeof BASE_PLAYER_RANKS)[number]
+  | `Mythical Legend ★${number}`
+)[] = [...BASE_PLAYER_RANKS, ...starPlayerRanks];
+
 export type PlayerRank = typeof playerRanks[number];
 
 // V2: 14 Playable Races with stat modifiers
@@ -128,7 +142,7 @@ export function hasTrainedStats(
   return Object.keys(base).some((key) => (stats?.[key] ?? 0) > base[key]);
 }
 
-export const CARRY_CAPACITY_BY_RANK: Record<string, number> = {
+const BASE_CARRY_CAPACITY_BY_RANK: Record<string, number> = {
   "Novice": 50,
   "Apprentice": 60,
   "Initiate": 70,
@@ -144,6 +158,14 @@ export const CARRY_CAPACITY_BY_RANK: Record<string, number> = {
   "Legend": 170,
   "Mythic": 185,
   "Mythical Legend": 200,
+};
+
+// Star ranks carry +10 per star above Mythical Legend (★100 = 1,200).
+export const CARRY_CAPACITY_BY_RANK: Record<string, number> = {
+  ...BASE_CARRY_CAPACITY_BY_RANK,
+  ...Object.fromEntries(
+    Array.from({ length: STAR_RANK_COUNT }, (_, i) => [starRankName(i + 1), 200 + 10 * (i + 1)]),
+  ),
 };
 
 export const ITEM_WEIGHT_BY_TIER: Record<string, number> = {

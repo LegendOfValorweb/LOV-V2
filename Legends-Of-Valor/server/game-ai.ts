@@ -146,7 +146,7 @@ Only one truth remains: Valor is not power. Valor is choice. Will the Core be re
 - **The Void Covenant**: Forgotten order that shattered the Aether Core
 
 === GAME MECHANICS CONTEXT ===
-- Players progress through NPC Tower (50 floors, 100 levels each)
+- Players progress through NPC Tower (100 floors, 100 levels each)
 - Players can join guilds and participate in guild dungeons (The Great Dungeon floors 1-50, Demon Lord's Dungeon floors 51-100)
 - Pet system with elemental powers and evolution (Fire, Water, Light, Shadow, Plasma, Nature, etc.)
 - PvP challenges between players
@@ -442,7 +442,7 @@ const TUTORIAL_FALLBACKS: Record<string, string> = {
 
 1. World Map — your hub. Click a zone to travel; the Mystic Tower glows green as the best first stop.
 2. Capital City Shop — buy a weapon and armor before your first real fight.
-3. Mystic Tower — 50 floors of 100 levels. Clear a floor to advance and earn Soul Shards.
+3. Mystic Tower — 100 floors of 100 levels. Clear a floor to advance and earn Soul Shards.
 4. Pet Training Grounds — hatch and train a companion; it fights beside you.
 5. Your Base — upgrade rooms for storage, crafting, training and vault interest.
 

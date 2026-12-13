@@ -20,7 +20,11 @@
 import { RANK_STAT_BONUS_PCT } from "./power-calc";
 
 export const LEVELS_PER_FLOOR = 100;
-export const MAX_TOWER_FLOOR = 50;
+export const MAX_TOWER_FLOOR = 100;
+/** Floors above this follow the extended star-rank curve (up to TOWER_TOP_POWER). */
+export const BASE_TOWER_FLOORS = 50;
+/** Power of the final tower guardian (floor 100, level 100). */
+export const TOWER_TOP_POWER = 1_000_000_000_000;
 
 // Rank stat bonuses in rank-index order (Novice → Mythical Legend).
 const RANK_BONUS_BY_INDEX = Object.values(RANK_STAT_BONUS_PCT);
@@ -72,9 +76,43 @@ export function expectedRankMultiplier(level: number): number {
   return 1 + pct / 100;
 }
 
+// ─── Extended tower (floors 51-100) ───────────────────────────────────────────
+// The first 50 floors keep the quadratic reference curve. Above floor 50 the
+// tower compounds instead: every floor multiplies NPC power by a fixed step so
+// the final guardian (floor 100, level 100) sits at exactly TOWER_TOP_POWER
+// (one trillion). Players keep pace through star ranks, whose stat bonus also
+// compounds, so the last floors stay winnable but never trivial.
+const BASE_TOWER_LEVEL = BASE_TOWER_FLOORS * LEVELS_PER_FLOOR;
+
+// Resolved on first use: the rank ladder constants below are initialised after
+// this block, so computing them at module load would read them too early.
+let extendedCurve: { basePower: number; growth: number } | null = null;
+function getExtendedCurve(): { basePower: number; growth: number } {
+  if (!extendedCurve) {
+    const basePower = expectedPlayerPower(BASE_TOWER_LEVEL) * expectedRankMultiplier(BASE_TOWER_LEVEL);
+    extendedCurve = {
+      basePower,
+      growth: Math.pow(
+        TOWER_TOP_POWER / (basePower * NPC_BOSS_POWER_RATIO),
+        1 / (MAX_TOWER_FLOOR - BASE_TOWER_FLOORS),
+      ),
+    };
+  }
+  return extendedCurve;
+}
+
+/** Multiplier applied to the floor-50 reference for a level above floor 50. */
+export function extendedTowerMultiplier(level: number): number {
+  const floorsAbove = Math.max(0, level / LEVELS_PER_FLOOR - BASE_TOWER_FLOORS);
+  return Math.pow(getExtendedCurve().growth, floorsAbove);
+}
+
 export function npcPower(level: number, isBoss = false): number {
   const ratio = isBoss ? NPC_BOSS_POWER_RATIO : NPC_MOB_POWER_RATIO;
-  return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
+  if (level <= BASE_TOWER_LEVEL) {
+    return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
+  }
+  return Math.round(getExtendedCurve().basePower * extendedTowerMultiplier(level) * ratio);
 }
 
 export interface NpcStatProfile {
@@ -151,12 +189,30 @@ export function vaultDailyRate(roomLevel: number): number {
 // Wins are aligned with tower floors (~100 wins per floor) so the ladder is
 // actually completable: the tower grants up to 5,000 wins, and the last rank
 // needs 3,400. The floor gate is the primary pacing control.
-export const RANK_WINS_REQUIRED: number[] = [
+const BASE_RANK_WINS_REQUIRED: number[] = [
   0, 10, 100, 200, 400, 600, 800, 1100, 1400, 1700, 2100, 2500, 2800, 3100, 3400,
 ];
 
-export const RANK_FLOOR_REQUIRED: number[] = [
+const BASE_RANK_FLOOR_REQUIRED: number[] = [
   1, 1, 2, 3, 5, 7, 9, 12, 15, 18, 22, 26, 29, 32, 35,
+];
+
+// ─── Star ranks (Mythical Legend ★1 … ★100) ──────────────────────────────────
+// Stars are earned in the extended tower (floors 51-100): two per floor, so
+// ★1 unlocks on floor 51 and ★100 on floor 100. Wins are the long game — each
+// star demands quadratically more tower wins than the last, so ★100 needs
+// ~5,000,000 wins (roughly 500 full tower climbs) on top of every floor gate.
+export const STAR_RANK_FIRST_FLOOR = 51;
+export const STAR_RANK_WINS_STEP = 500;
+
+export const RANK_WINS_REQUIRED: number[] = [
+  ...BASE_RANK_WINS_REQUIRED,
+  ...Array.from({ length: 100 }, (_, i) => 3400 + STAR_RANK_WINS_STEP * (i + 1) * (i + 1)),
+];
+
+export const RANK_FLOOR_REQUIRED: number[] = [
+  ...BASE_RANK_FLOOR_REQUIRED,
+  ...Array.from({ length: 100 }, (_, i) => STAR_RANK_FIRST_FLOOR + Math.floor(i / 2)),
 ];
 
 /** Rank a player is expected to be at for a given global level (UI/analytics). */
