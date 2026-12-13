@@ -271,6 +271,35 @@ export const RANK_FLOOR_REQUIRED: number[] = [
   ...Array.from({ length: 100 }, (_, i) => STAR_RANK_FIRST_FLOOR + Math.floor(i / 2)),
 ];
 
+// ─── Star ascension costs (★1 … ★100) ────────────────────────────────────────
+// Meeting the win/floor gate is not enough for a star: every ascension above
+// Mythical Legend also consumes gathered resources, scaling with the star so
+// late promotions are a genuine grind across every gathering loop.
+export interface StarRankUpCost {
+  gold: number;
+  craftingMats: number;
+  runes: number;
+  soulShards: number;
+  mysticShards: number;
+}
+
+export function starRankUpCost(star: number): StarRankUpCost {
+  const n = Math.max(1, star);
+  return {
+    gold: 25_000 * n * n,
+    craftingMats: 100 * n,
+    runes: 10 * n,
+    soulShards: 50 * n,
+    mysticShards: 5 * n,
+  };
+}
+
+/** Cost to ascend to `rank`, or null for base (non-star) ranks. */
+export function starRankUpCostForRank(rank: string): StarRankUpCost | null {
+  const star = Number(String(rank).split("★")[1]);
+  return Number.isFinite(star) && star > 0 ? starRankUpCost(star) : null;
+}
+
 /** Rank a player is expected to be at for a given global level (UI/analytics). */
 export function expectedRankIndex(level: number): number {
   const floor = Math.floor((Math.max(1, level) - 1) / LEVELS_PER_FLOOR) + 1;

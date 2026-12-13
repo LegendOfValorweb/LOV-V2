@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -140,6 +140,18 @@ const RANK_REQUIREMENTS = playerRanks.map((rank, index) => ({
   floorRequired: RANK_FLOOR_REQUIRED[index] ?? 1,
 }));
 
+/** Star ascensions above Mythical Legend also cost gathered materials. */
+function canPayStarRankCost(
+  account: { gold?: number | null; craftingMats?: number | null; runes?: number | null; soulShards?: number | null; mysticShards?: number | null },
+  cost: StarRankUpCost,
+): boolean {
+  return (account.gold ?? 0) >= cost.gold
+    && (account.craftingMats ?? 0) >= cost.craftingMats
+    && (account.runes ?? 0) >= cost.runes
+    && (account.soulShards ?? 0) >= cost.soulShards
+    && (account.mysticShards ?? 0) >= cost.mysticShards;
+}
+
 async function checkAndAutoRankUp(accountId: string, wins: number, floor: number): Promise<void> {
   try {
     const account = await storage.getAccount(accountId);
@@ -151,17 +163,33 @@ async function checkAndAutoRankUp(accountId: string, wins: number, floor: number
     // One promotion at a time: you may only step to the very next rank.
     const nextReq = RANK_REQUIREMENTS[currentRankIndex + 1];
     if (nextReq && wins >= nextReq.winsRequired && floor >= nextReq.floorRequired) {
-      highestEligibleIndex = nextReq.index;
+      // Star ranks (★1-★100) additionally demand gathered materials.
+      const cost = starRankUpCostForRank(nextReq.rank);
+      if (!cost || canPayStarRankCost(account, cost)) {
+        highestEligibleIndex = nextReq.index;
+      }
     }
 
     if (highestEligibleIndex > currentRankIndex) {
       const newRank = RANK_REQUIREMENTS[highestEligibleIndex].rank;
-      await storage.updateAccount(accountId, { rank: newRank as any });
+      const cost = starRankUpCostForRank(newRank);
+      await storage.updateAccount(accountId, {
+        rank: newRank as any,
+        ...(cost ? {
+          gold: Math.max(0, (account.gold ?? 0) - cost.gold),
+          craftingMats: Math.max(0, (account.craftingMats ?? 0) - cost.craftingMats),
+          runes: Math.max(0, (account.runes ?? 0) - cost.runes),
+          soulShards: Math.max(0, (account.soulShards ?? 0) - cost.soulShards),
+          mysticShards: Math.max(0, (account.mysticShards ?? 0) - cost.mysticShards),
+        } : {}),
+      });
 
       broadcastToPlayer(accountId, "rankUp", {
         oldRank: account.rank,
         newRank,
-        message: `You have been promoted to ${newRank}!`,
+        message: cost
+          ? `You have been promoted to ${newRank}! Your gathered materials were consumed in the ascension.`
+          : `You have been promoted to ${newRank}!`,
       });
 
       const rankClaimed = await checkAndClaimOnRankUp(accountId, account.username, account.race, newRank);
