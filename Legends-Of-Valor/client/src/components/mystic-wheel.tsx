@@ -17,9 +17,14 @@ const SHARD_COLOR = "#a855f7";
 // Alternating dark tones keep the wheel readable as a segmented wheel.
 const EMPTY_COLORS = ["#1f2937", "#111827"];
 
+/** Quick-spin batch sizes — these skip the wheel animation and go straight to results. */
+const BULK_SPINS = [10, 100, 1000] as const;
+
 type SpinResult = {
+  spins: number;
   segmentIndex: number;
   won: boolean;
+  wins: number;
   shardsWon: number;
   cost: number;
   newGold: number;
@@ -46,11 +51,22 @@ export function MysticWheel() {
   const [result, setResult] = useState<SpinResult | null>(null);
 
   const mutation = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", "/api/mystic-wheel/spin", { accountId: account!.id }).then(
+    mutationFn: (spins: number) =>
+      apiRequest("POST", "/api/mystic-wheel/spin", { accountId: account!.id, spins }).then(
         (r) => r.json() as Promise<SpinResult>,
       ),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      // Batches skip the animation: the summary is shown immediately.
+      if (data.spins > 1) {
+        setSpinning(false);
+        setResult(data);
+        await refetchAccount();
+        toast({
+          title: `${data.spins.toLocaleString()} spins — ${data.wins} shard${data.wins === 1 ? "" : "s"} won`,
+          variant: data.wins > 0 ? undefined : "destructive",
+        });
+        return;
+      }
       // Rotate so the winning slice's centre sits under the pointer at 12 o'clock.
       const center = data.segmentIndex * SLICE_DEG + SLICE_DEG / 2;
       const base = rotation + 6 * 360;
@@ -81,6 +97,7 @@ export function MysticWheel() {
   const gold = account.gold ?? 0;
   const shards = account.mysticShards ?? 0;
   const canAfford = gold >= MYSTIC_WHEEL_COST;
+  const busy = spinning || mutation.isPending;
 
   return (
     <Card className="max-w-3xl mx-auto mt-6">
@@ -126,11 +143,33 @@ export function MysticWheel() {
             <Button
               className="w-full bg-purple-800 font-bold text-white hover:bg-purple-700"
               data-testid="mystic-wheel-spin"
-              onClick={() => mutation.mutate()}
-              disabled={spinning || !canAfford || mutation.isPending}
+              onClick={() => mutation.mutate(1)}
+              disabled={busy || !canAfford}
             >
               {spinning ? "Spinning…" : `Spin — ${MYSTIC_WHEEL_COST.toLocaleString()} gold`}
             </Button>
+
+            <div className="grid grid-cols-3 gap-2">
+              {BULK_SPINS.map((spins) => {
+                const cost = MYSTIC_WHEEL_COST * spins;
+                const affordable = gold >= cost;
+                return (
+                  <Button
+                    key={spins}
+                    variant="outline"
+                    size="sm"
+                    className="border-purple-700/60 text-purple-300 hover:bg-purple-900/40"
+                    data-testid={`mystic-wheel-spin-${spins}`}
+                    onClick={() => mutation.mutate(spins)}
+                    disabled={busy || !affordable}
+                    title={affordable ? undefined : `Needs ${cost.toLocaleString()} gold`}
+                  >
+                    ×{spins.toLocaleString()}
+                  </Button>
+                );
+              })}
+            </div>
+
             {!canAfford && (
               <p className="text-center text-xs text-destructive">
                 You need {MYSTIC_WHEEL_COST.toLocaleString()} gold to spin.
@@ -143,9 +182,13 @@ export function MysticWheel() {
                   result.won ? "text-purple-400" : "text-muted-foreground"
                 }`}
               >
-                {result.won
-                  ? `✨ Mystic Shard won! (${result.mysticShards.toLocaleString()} total)`
-                  : "Empty slice — no shard this spin."}
+                {result.spins > 1
+                  ? `${result.spins.toLocaleString()} spins — ${result.wins} shard${
+                      result.wins === 1 ? "" : "s"
+                    } won · ${result.cost.toLocaleString()} gold spent`
+                  : result.won
+                    ? `✨ Mystic Shard won! (${result.mysticShards.toLocaleString()} total)`
+                    : "Empty slice — no shard this spin."}
               </p>
             )}
           </div>
