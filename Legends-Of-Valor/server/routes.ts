@@ -4843,7 +4843,7 @@ export async function registerRoutes(
       }
       
       // Extended tower (floors 51-100): the floor drains the challenger's stats.
-      const towerDebuffInfo = towerDebuff(globalLevel);
+      const towerDebuffInfo = towerDebuff(globalLevel, playerCombatStats);
       if (towerDebuffInfo) {
         playerCombatStats = applyTowerDebuff(playerCombatStats as CombatStats, towerDebuffInfo) as CombatStats;
       }
@@ -5302,7 +5302,7 @@ export async function registerRoutes(
       // Calculate real player power including gear and boosts via unified stat helper
       const currentNpcTotalStats = await getPlayerTotalStats(account.id);
       // Extended tower (floors 51-100) drains the challenger before the fight.
-      const debuff = towerDebuff(globalLevel);
+      const debuff = towerDebuff(globalLevel, currentNpcTotalStats);
       const effectiveNpcStats = debuff ? applyTowerDebuff(currentNpcTotalStats, debuff) : currentNpcTotalStats;
       let playerPower = effectiveNpcStats.Str + effectiveNpcStats.Def + effectiveNpcStats.Spd + effectiveNpcStats.Int + effectiveNpcStats.Luck + effectiveNpcStats.Pot;
 

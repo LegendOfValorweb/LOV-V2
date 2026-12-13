@@ -146,13 +146,14 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
 
 // ─── Extended tower debuffs (floors 51-100) ───────────────────────────────────
 // The Mystic Tower drains challengers above floor 50: every fight starts with
-// flat penalties carved out of the player's stats, sized from the reference
-// power at that floor. Floor 51 opens around -1,000,000 Str, and the drain
-// ramps to 3× that share by floor 100 so the last floors stay genuinely brutal.
+// penalties carved out of the challenger's OWN stats, so the curse scales with
+// the player instead of falling behind as builds grow. Floor 51 opens by
+// draining 30% of every stat, ramping to 70% by floor 100, which keeps even
+// trillion-power builds fighting for their lives on the top floors.
 export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
 
-const TOWER_DEBUFF_RAMP_AT_TOP = 3;
-const TOWER_DEBUFF_SHARE = { Str: 0.04, Def: 0.035, Spd: 0.035, Int: 0.035, Luck: 0.03 } as const;
+const TOWER_DEBUFF_SHARE_AT_START = 0.3;
+const TOWER_DEBUFF_SHARE_AT_TOP = 0.7;
 
 export interface TowerDebuff {
   Str: number;
@@ -162,22 +163,40 @@ export interface TowerDebuff {
   Luck: number;
 }
 
-/** Flat stat penalties the tower applies on floors 51+, or null below that. */
-export function towerDebuff(globalLevel: number): TowerDebuff | null {
+/**
+ * Stat penalties the tower applies on floors 51+, or null below that.
+ * Pass the challenger's pre-debuff stats so the curse is sized from their own
+ * build (30% of each stat on floor 51, ramping to 70% by floor 100). Without
+ * stats it falls back to a reference-power based cut.
+ */
+export function towerDebuff(
+  globalLevel: number,
+  stats?: { Str: number; Def: number; Spd: number; Int: number; Luck: number },
+): TowerDebuff | null {
   const level = Math.max(1, globalLevel);
   const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
   if (floor < TOWER_DEBUFF_START_FLOOR) return null;
   const span = MAX_TOWER_FLOOR - TOWER_DEBUFF_START_FLOOR;
   const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_DEBUFF_START_FLOOR) / span);
-  const ramp = 1 + (TOWER_DEBUFF_RAMP_AT_TOP - 1) * progress;
+  const share = TOWER_DEBUFF_SHARE_AT_START + (TOWER_DEBUFF_SHARE_AT_TOP - TOWER_DEBUFF_SHARE_AT_START) * progress;
+  if (stats) {
+    const cut = (value: number) => Math.round(Math.max(0, value) * share);
+    return {
+      Str: cut(stats.Str),
+      Def: cut(stats.Def),
+      Spd: cut(stats.Spd),
+      Int: cut(stats.Int),
+      Luck: cut(stats.Luck),
+    };
+  }
   const reference = expectedPlayerPower(level) * expectedRankMultiplier(level);
-  const cut = (share: number) => Math.round(reference * share * ramp);
+  const cut = (portion: number) => Math.round(reference * portion * share);
   return {
-    Str: cut(TOWER_DEBUFF_SHARE.Str),
-    Def: cut(TOWER_DEBUFF_SHARE.Def),
-    Spd: cut(TOWER_DEBUFF_SHARE.Spd),
-    Int: cut(TOWER_DEBUFF_SHARE.Int),
-    Luck: cut(TOWER_DEBUFF_SHARE.Luck),
+    Str: cut(0.04),
+    Def: cut(0.035),
+    Spd: cut(0.035),
+    Int: cut(0.035),
+    Luck: cut(0.03),
   };
 }
 
