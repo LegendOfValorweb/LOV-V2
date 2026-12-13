@@ -21,6 +21,7 @@ import {
   SERVER_ACHIEVEMENT_DEFS,
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
+import { diagnoseCharacter, resetCharacter } from "./character-doctor";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, CRAFTING_MAT_RECIPE, type StarRankUpCost } from "@shared/balance";
 import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
@@ -13161,6 +13162,43 @@ export async function registerRoutes(
       res.json(map);
     } catch (error) {
       res.status(500).json({ error: "Failed to get player total stats" });
+    }
+  });
+
+  // Character doctor: scan one player's whole profile for broken data.
+  app.get("/api/admin/players/:accountId/diagnose", async (req: AuthRequest, res) => {
+    try {
+      const report = await diagnoseCharacter(req.params.accountId);
+      if (!report) return res.status(404).json({ error: "Player not found" });
+      res.json(report);
+    } catch (error) {
+      console.error("Character diagnosis failed:", error);
+      res.status(500).json({ error: "Character diagnosis failed" });
+    }
+  });
+
+  // Character doctor: wipe a player's character data and restore account defaults.
+  app.post("/api/admin/players/:accountId/reset-character", async (req: AuthRequest, res) => {
+    try {
+      const { confirmUsername } = z.object({ confirmUsername: z.string() }).parse(req.body);
+      const target = await storage.getAccount(req.params.accountId);
+      if (!target) return res.status(404).json({ error: "Player not found" });
+      if (confirmUsername.trim().toLowerCase() !== target.username.toLowerCase()) {
+        return res.status(400).json({ error: "Type the player's username exactly to confirm the reset" });
+      }
+      const result = await resetCharacter(target.id);
+      if (!result.ok) {
+        return res.status(result.reason === "not_found" ? 404 : 403).json({
+          error: result.reason === "not_found" ? "Player not found" : "Admin and AI accounts cannot be reset",
+        });
+      }
+      res.json(result);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid request", details: error.errors });
+      }
+      console.error("Character reset failed:", error);
+      res.status(500).json({ error: "Character reset failed" });
     }
   });
 
