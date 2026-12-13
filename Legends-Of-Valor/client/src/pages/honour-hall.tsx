@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sword, Crown, Castle, Star, Coins, Flame, Hammer, Globe, Trophy, Shield, ArrowLeft,
 } from "lucide-react";
+import { MysticWheel } from "@/components/mystic-wheel";
 
 interface ServerAchievement {
   id: string;
@@ -191,6 +192,8 @@ export default function HonourHall() {
             </Card>
           )}
         </div>
+
+        <MysticWheel />
 
         {/* Loading / Error */}
         {isLoading && (

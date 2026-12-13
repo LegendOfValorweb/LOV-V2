@@ -1,4 +1,4 @@
-// Hall of Champions — Mystic Shard Wheel.
+// Hall of Legends (Honour Hall page) — Mystic Shard Wheel.
 // Players pay gold per spin for a small chance at a Mystic Shard, the rarest
 // ascension material (see starRankUpCost in shared/balance.ts).
 
