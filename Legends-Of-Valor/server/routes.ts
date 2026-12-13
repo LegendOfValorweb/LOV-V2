@@ -20519,9 +20519,9 @@ export async function registerRoutes(
     try {
       const account = await storage.getAccount(req.params.accountId);
       if (!account) return res.status(404).json({ error: "Not found" });
-      const { getCumulativePrestigeBonus, getPrestigeGoldKeepPct, PRESTIGE_PERKS, MAX_PRESTIGE_LEVEL } = await import("@shared/prestige-data");
+      const { getCumulativePrestigeBonus, getPrestigeGoldKeepPct, PRESTIGE_PERKS, MAX_PRESTIGE_LEVEL, meetsPrestigeRankRequirement } = await import("@shared/prestige-data");
       const lvl = (account as any).prestigeLevel ?? 0;
-      const canPrestige = account.rank === "Mythical Legend" && lvl < MAX_PRESTIGE_LEVEL;
+      const canPrestige = meetsPrestigeRankRequirement(account.rank) && lvl < MAX_PRESTIGE_LEVEL;
       const bonuses = getCumulativePrestigeBonus(lvl);
       const goldKeepPct = getPrestigeGoldKeepPct(lvl + 1);
       const goldToKeep = Math.floor((account.gold ?? 0) * goldKeepPct);
@@ -20549,11 +20549,11 @@ export async function registerRoutes(
     try {
       const account = await storage.getAccount(req.params.accountId);
       if (!account) return res.status(404).json({ error: "Account not found" });
-      const { MAX_PRESTIGE_LEVEL, PRESTIGE_PERKS, getPrestigeGoldKeepPct } = await import("@shared/prestige-data");
+      const { MAX_PRESTIGE_LEVEL, PRESTIGE_PERKS, getPrestigeGoldKeepPct, meetsPrestigeRankRequirement } = await import("@shared/prestige-data");
 
       const currentLvl = (account as any).prestigeLevel ?? 0;
-      if (account.rank !== "Mythical Legend") {
-        return res.status(400).json({ error: "You must be Mythical Legend rank to prestige" });
+      if (!meetsPrestigeRankRequirement(account.rank)) {
+        return res.status(400).json({ error: "You must be Mythical Legend rank or higher to prestige" });
       }
       if (currentLvl >= MAX_PRESTIGE_LEVEL) {
         return res.status(400).json({ error: "Already at maximum prestige level" });

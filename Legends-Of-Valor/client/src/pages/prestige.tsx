@@ -219,7 +219,7 @@ export default function Prestige() {
                   </h2>
                   <p className="text-gray-400 text-sm mt-0.5">
                     {currentPrestige < 10
-                      ? `Requires rank: Mythical Legend (your rank: ${account.rank})`
+                      ? `Requires rank: Mythical Legend or higher (your rank: ${account.rank})`
                       : "You have achieved the ultimate prestige. You are Legend Reborn."}
                   </p>
                 </div>

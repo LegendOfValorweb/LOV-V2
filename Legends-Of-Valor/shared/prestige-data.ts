@@ -132,6 +132,11 @@ export const PRESTIGE_REQUIREMENTS = {
   minPrestigeCooldownHours: 0, // no cooldown — just reach max rank each time
 };
 
+// Mythical Legend and every star rank above it (★1 … ★100) can prestige.
+export function meetsPrestigeRankRequirement(rank: string | null | undefined): boolean {
+  return !!rank && (rank === "Mythical Legend" || rank.startsWith("Mythical Legend ★"));
+}
+
 // ─── Prestige Shop ────────────────────────────────────────────────────────────
 
 export type PrestigeShopItem = {
