@@ -20,11 +20,19 @@
 import { RANK_STAT_BONUS_PCT } from "./power-calc";
 
 export const LEVELS_PER_FLOOR = 100;
-export const MAX_TOWER_FLOOR = 100;
+export const MAX_TOWER_FLOOR = 1000;
 /** Floors above this follow the extended star-rank curve (up to TOWER_TOP_POWER). */
 export const BASE_TOWER_FLOORS = 50;
-/** Power of the final tower guardian (floor 100, level 100). */
+/** Last floor of the original tower; the Tower of Ascension rises above it. */
+export const BASE_TOWER_TOP_FLOOR = 100;
+/** Power of the original tower's final guardian (floor 100, level 100). */
 export const TOWER_TOP_POWER = 1_000_000_000_000;
+/** From this floor upward every level is a boss fight with its own skill. */
+export const TOWER_BOSS_ONLY_START_FLOOR = 501;
+/** On the Ascension's stat-check floors (101-500) every Nth floor ends in a boss. */
+export const TOWER_BOSS_EVERY_N_FLOORS = 10;
+/** Power of the Tower of Ascension's final guardian (floor 1000, level 100). */
+export const TOWER_ASCENSION_TOP_POWER = 1_000_000_000_000_000_000;
 
 // Rank stat bonuses in rank-index order (Novice → Mythical Legend).
 const RANK_BONUS_BY_INDEX = Object.values(RANK_STAT_BONUS_PCT);
@@ -94,7 +102,7 @@ function getExtendedCurve(): { basePower: number; growth: number } {
       basePower,
       growth: Math.pow(
         TOWER_TOP_POWER / (basePower * NPC_BOSS_POWER_RATIO),
-        1 / (MAX_TOWER_FLOOR - BASE_TOWER_FLOORS),
+        1 / (BASE_TOWER_TOP_FLOOR - BASE_TOWER_FLOORS),
       ),
     };
   }
@@ -107,12 +115,47 @@ export function extendedTowerMultiplier(level: number): number {
   return Math.pow(getExtendedCurve().growth, floorsAbove);
 }
 
+// ─── Tower of Ascension (floors 101-1000) ────────────────────────────────────
+// Above the original tower the curve keeps compounding from TOWER_TOP_POWER up
+// to TOWER_ASCENSION_TOP_POWER (one quintillion) on floor 1000, so the top of
+// the Ascension stays a real climb for builds that already sit at a trillion.
+let ascensionGrowth: number | null = null;
+function getAscensionGrowth(): number {
+  if (ascensionGrowth === null) {
+    ascensionGrowth = Math.pow(
+      TOWER_ASCENSION_TOP_POWER / TOWER_TOP_POWER,
+      1 / (MAX_TOWER_FLOOR - BASE_TOWER_TOP_FLOOR),
+    );
+  }
+  return ascensionGrowth;
+}
+
+/** Multiplier applied to the floor-100 reference for a level above floor 100. */
+export function ascensionTowerMultiplier(level: number): number {
+  const floorsAbove = Math.max(0, level / LEVELS_PER_FLOOR - BASE_TOWER_TOP_FLOOR);
+  return Math.pow(getAscensionGrowth(), floorsAbove);
+}
+
+/** Boss cadence: one guardian on floors 1-100, every 10th Ascension floor
+ *  below 501, then a boss on every level of floors 501-1000. */
+export function isTowerBoss(floor: number, level: number): boolean {
+  const f = Math.max(1, Math.floor(floor));
+  if (f <= BASE_TOWER_TOP_FLOOR) return level === LEVELS_PER_FLOOR;
+  if (f < TOWER_BOSS_ONLY_START_FLOOR) {
+    return level === LEVELS_PER_FLOOR && f % TOWER_BOSS_EVERY_N_FLOORS === 0;
+  }
+  return true;
+}
+
 export function npcPower(level: number, isBoss = false): number {
   const ratio = isBoss ? NPC_BOSS_POWER_RATIO : NPC_MOB_POWER_RATIO;
   if (level <= BASE_TOWER_LEVEL) {
     return Math.round(expectedPlayerPower(level) * expectedRankMultiplier(level) * ratio);
   }
-  return Math.round(getExtendedCurve().basePower * extendedTowerMultiplier(level) * ratio);
+  if (level <= BASE_TOWER_TOP_FLOOR * LEVELS_PER_FLOOR) {
+    return Math.round(getExtendedCurve().basePower * extendedTowerMultiplier(level) * ratio);
+  }
+  return Math.round(TOWER_TOP_POWER * ascensionTowerMultiplier(level) * ratio);
 }
 
 export interface NpcStatProfile {
@@ -144,15 +187,20 @@ export function npcStatProfile(level: number, isBoss = false): NpcStatProfile {
   };
 }
 
-// ─── Extended tower debuffs (floors 51-100) ───────────────────────────────────
+// ─── Extended tower debuffs (floors 51+) ──────────────────────────────────────
 // The Mystic Tower drains challengers above floor 50: every fight starts with
-// flat penalties carved out of the player's stats, sized from the reference
-// power at that floor. Floor 51 opens around -1,000,000 Str, and the drain
-// ramps to 3× that share by floor 100 so the last floors stay genuinely brutal.
+// penalties carved out of the challenger's OWN stats, so the curse scales with
+// the player instead of falling behind as builds grow. Floor 51 opens by
+// draining 55% of every stat, ramping to the 90% cap (the minimum-stat floor in
+// applyTowerDebuff keeps 10%) by floor 60 and holding there — measured against
+// the real combat engine, an unupgraded billion-power build usually loses from
+// floor 60 on, and only gear, pets and spells carry it further.
 export const TOWER_DEBUFF_START_FLOOR = BASE_TOWER_FLOORS + 1;
 
-const TOWER_DEBUFF_RAMP_AT_TOP = 3;
-const TOWER_DEBUFF_SHARE = { Str: 0.04, Def: 0.035, Spd: 0.035, Int: 0.035, Luck: 0.03 } as const;
+const TOWER_DEBUFF_SHARE_AT_START = 0.55;
+const TOWER_DEBUFF_SHARE_AT_TOP = 0.9;
+/** Floor where the curse reaches full strength; it holds at the cap above. */
+export const TOWER_DEBUFF_FULL_FLOOR = 60;
 
 export interface TowerDebuff {
   Str: number;
@@ -162,22 +210,40 @@ export interface TowerDebuff {
   Luck: number;
 }
 
-/** Flat stat penalties the tower applies on floors 51+, or null below that. */
-export function towerDebuff(globalLevel: number): TowerDebuff | null {
+/**
+ * Stat penalties the tower applies on floors 51+, or null below that.
+ * Pass the challenger's pre-debuff stats so the curse is sized from their own
+ * build (30% of each stat on floor 51, ramping to 70% by floor 100). Without
+ * stats it falls back to a reference-power based cut.
+ */
+export function towerDebuff(
+  globalLevel: number,
+  stats?: { Str: number; Def: number; Spd: number; Int: number; Luck: number },
+): TowerDebuff | null {
   const level = Math.max(1, globalLevel);
   const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
   if (floor < TOWER_DEBUFF_START_FLOOR) return null;
-  const span = MAX_TOWER_FLOOR - TOWER_DEBUFF_START_FLOOR;
+  const span = TOWER_DEBUFF_FULL_FLOOR - TOWER_DEBUFF_START_FLOOR;
   const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_DEBUFF_START_FLOOR) / span);
-  const ramp = 1 + (TOWER_DEBUFF_RAMP_AT_TOP - 1) * progress;
+  const share = TOWER_DEBUFF_SHARE_AT_START + (TOWER_DEBUFF_SHARE_AT_TOP - TOWER_DEBUFF_SHARE_AT_START) * progress;
+  if (stats) {
+    const cut = (value: number) => Math.round(Math.max(0, value) * share);
+    return {
+      Str: cut(stats.Str),
+      Def: cut(stats.Def),
+      Spd: cut(stats.Spd),
+      Int: cut(stats.Int),
+      Luck: cut(stats.Luck),
+    };
+  }
   const reference = expectedPlayerPower(level) * expectedRankMultiplier(level);
-  const cut = (share: number) => Math.round(reference * share * ramp);
+  const cut = (portion: number) => Math.round(reference * portion * share);
   return {
-    Str: cut(TOWER_DEBUFF_SHARE.Str),
-    Def: cut(TOWER_DEBUFF_SHARE.Def),
-    Spd: cut(TOWER_DEBUFF_SHARE.Spd),
-    Int: cut(TOWER_DEBUFF_SHARE.Int),
-    Luck: cut(TOWER_DEBUFF_SHARE.Luck),
+    Str: cut(0.04),
+    Def: cut(0.035),
+    Spd: cut(0.035),
+    Int: cut(0.035),
+    Luck: cut(0.03),
   };
 }
 
@@ -195,7 +261,7 @@ export function towerTroopRequirement(globalLevel: number): number {
   const level = Math.max(1, globalLevel);
   const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
   if (floor < TOWER_TROOP_REQUIREMENT_START_FLOOR) return 0;
-  const span = MAX_TOWER_FLOOR - TOWER_TROOP_REQUIREMENT_START_FLOOR;
+  const span = BASE_TOWER_TOP_FLOOR - TOWER_TROOP_REQUIREMENT_START_FLOOR;
   const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_TROOP_REQUIREMENT_START_FLOOR) / span);
   const required = TOWER_TROOP_BASE * Math.pow(TOWER_TROOP_TOP_MULTIPLIER, progress);
   return Math.round(required / 10) * 10;
@@ -344,7 +410,7 @@ export const PET_RENAME_COST = 25_000;
 
 /** Global level whose reference power a pack of `priceValor` tokens is worth. */
 export function packTargetLevel(priceValor: number): number {
-  const topLevel = MAX_TOWER_FLOOR * LEVELS_PER_FLOOR;
+  const topLevel = BASE_TOWER_TOP_FLOOR * LEVELS_PER_FLOOR;
   const share = Math.max(0, Math.min(1, priceValor / PACK_TOP_VALOR));
   return Math.max(1, Math.min(topLevel, Math.round(topLevel * share)));
 }

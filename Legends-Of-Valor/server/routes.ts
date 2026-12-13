@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
 import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
@@ -4625,11 +4625,11 @@ export async function registerRoutes(
 
   const getNpcPowerRange = (floor: number): { min: number; max: number } => ({
     min: npcPower(globalLevelOf(floor, 1), false),
-    max: npcPower(globalLevelOf(floor, 100), true),
+    max: npcPower(globalLevelOf(floor, 100), isTowerBoss(floor, 100)),
   });
 
   const getNpcPower = (floor: number, level: number): number =>
-    npcPower(globalLevelOf(floor, level), level === 100);
+    npcPower(globalLevelOf(floor, level), isTowerBoss(floor, level));
   
   const bossAbilities = [
     { name: "Earthquake", description: "Deals massive earth damage" },
@@ -4642,6 +4642,17 @@ export async function registerRoutes(
     { name: "Soul Drain", description: "Absorbs life force" },
     { name: "Arcane Explosion", description: "Pure magical destruction" },
     { name: "Elemental Fury", description: "Combines multiple elements" },
+    // Tower of Ascension (floors 101-1000) boss skills.
+    { name: "Ascendant's Judgement", description: "Calls down a pillar of starfire" },
+    { name: "Gravity Collapse", description: "Crushes foes under their own weight" },
+    { name: "Mirror of Sorrows", description: "Reflects a share of every wound" },
+    { name: "Chrono Fracture", description: "Steals a turn from the timestream" },
+    { name: "Sunless Eclipse", description: "Blots out light and healing alike" },
+    { name: "Thousand Blades", description: "Strikes from every direction at once" },
+    { name: "Abyssal Maw", description: "Drags targets toward the void" },
+    { name: "Storm Sovereign", description: "Chains lightning across the arena" },
+    { name: "Soul Pyre", description: "Burns life force for raw power" },
+    { name: "Eternal Requiem", description: "Drains the will to fight on" },
   ];
   
   const getRandomBossAbility = (floor: number) => {
@@ -4690,7 +4701,7 @@ export async function registerRoutes(
       }
       
       const globalLevel = (floor - 1) * 100 + level;
-      const isBoss = level === 100;
+      const isBoss = isTowerBoss(floor, level);
       const power = getNpcPower(floor, level);
       const immuneElements = getNpcImmuneElements(globalLevel);
       
@@ -4791,8 +4802,8 @@ export async function registerRoutes(
       const floor = account.npcFloor || 1;
       const level = account.npcLevel || 1;
       const globalLevel = (floor - 1) * 100 + level;
-      const npcName = level === 100 ? `Floor ${floor} Guardian` : `NPC ${globalLevel}`;
-      const isBoss = level === 100;
+      const isBoss = isTowerBoss(floor, level);
+      const npcName = isBoss ? `Floor ${floor} Guardian` : `NPC ${globalLevel}`;
       const npcProfile = npcStatProfile(globalLevel, isBoss);
       const npcImmunities = getNpcImmuneElements(globalLevel);
       
@@ -4843,7 +4854,7 @@ export async function registerRoutes(
       }
       
       // Extended tower (floors 51-100): the floor drains the challenger's stats.
-      const towerDebuffInfo = towerDebuff(globalLevel);
+      const towerDebuffInfo = towerDebuff(globalLevel, playerCombatStats);
       if (towerDebuffInfo) {
         playerCombatStats = applyTowerDebuff(playerCombatStats as CombatStats, towerDebuffInfo) as CombatStats;
       }
@@ -4973,7 +4984,7 @@ export async function registerRoutes(
           trainingPoints: globalLevel * 10,
           soulShards: globalLevel * 2,
           petExp: globalLevel * 100,
-          runes: isBoss ? floor * 10 : 0, // Bosses give runes
+          runes: isBoss && level === 100 ? floor * 10 : 0, // Floor guardians give runes
         };
         // Apply genetic trait reward multipliers
         {
@@ -5295,14 +5306,14 @@ export async function registerRoutes(
       const floor = account.npcFloor || 1;
       const level = account.npcLevel || 1;
       const globalLevel = (floor - 1) * 100 + level;
-      const isBoss = level === 100;
+      const isBoss = isTowerBoss(floor, level);
       const power = getNpcPower(floor, level);
       const immunities = getNpcImmuneElements(globalLevel);
       
       // Calculate real player power including gear and boosts via unified stat helper
       const currentNpcTotalStats = await getPlayerTotalStats(account.id);
       // Extended tower (floors 51-100) drains the challenger before the fight.
-      const debuff = towerDebuff(globalLevel);
+      const debuff = towerDebuff(globalLevel, currentNpcTotalStats);
       const effectiveNpcStats = debuff ? applyTowerDebuff(currentNpcTotalStats, debuff) : currentNpcTotalStats;
       let playerPower = effectiveNpcStats.Str + effectiveNpcStats.Def + effectiveNpcStats.Spd + effectiveNpcStats.Int + effectiveNpcStats.Luck + effectiveNpcStats.Pot;
 
@@ -5335,7 +5346,7 @@ export async function registerRoutes(
         trainingPoints: globalLevel * 10,
         soulShards: globalLevel * 2,
         petExp: globalLevel * 100,
-        runes: isBoss ? floor * 10 : 0,
+        runes: isBoss && level === 100 ? floor * 10 : 0,
       };
       
       // Check rank requirement

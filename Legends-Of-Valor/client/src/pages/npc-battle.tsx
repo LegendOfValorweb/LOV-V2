@@ -375,7 +375,7 @@ export default function NpcBattle() {
               <CardContent className="space-y-4">
                 <div className="flex justify-between items-center">
                   <span className="text-muted-foreground">Floor</span>
-                  <Badge variant="outline" className="text-lg">{currentNpc?.floor || 1} / 100</Badge>
+                  <Badge variant="outline" className="text-lg">{currentNpc?.floor || 1} / 1000</Badge>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-muted-foreground">Level</span>
@@ -734,13 +734,14 @@ export default function NpcBattle() {
             </CardHeader>
             <CardContent>
               <div className="space-y-2 text-sm text-muted-foreground">
-                <p><strong>100 Floors</strong> - Each floor has 100 NPC levels plus a boss at level 100</p>
+                <p><strong>1,000 Floors</strong> - Each floor has 100 NPC levels; floors 1-100 end in a guardian at level 100</p>
+                <p><strong>Tower of Ascension</strong> - Floors 101-500 are stat checks, with a boss every 10th floor; floors 501-1000 are boss-only, each with its own special skill</p>
                 <p><strong>Power Scaling</strong> - NPCs scale with your level, so keep training to stay ahead</p>
-                <p><strong>Tower Curse</strong> - Floors 51-100 drain your Str, Def, Spd, Int and Luck every fight</p>
-                <p><strong>Army Required</strong> - Floors 51-100 demand at least 500 troops from your Barracks, rising to 20,000 by floor 100</p>
+                <p><strong>Tower Curse</strong> - Floors 51+ drain your Str, Def, Spd, Int and Luck every fight</p>
+                <p><strong>Army Required</strong> - Floors 51+ demand at least 500 troops from your Barracks, rising to 20,000 by floor 100</p>
                 <p><strong>Boss Fights</strong> - Bosses have max stats and special abilities</p>
                 <p><strong>Elemental Immunity</strong> - Floor 2+ NPCs are immune to certain elements</p>
-                <p><strong>Rewards</strong> - Earn gold, pet exp, and runes (bosses only) from victories</p>
+                <p><strong>Rewards</strong> - Earn gold, pet exp, and runes (floor guardians only) from victories</p>
                 <p className="text-xs opacity-60">Note: NPC battles do not affect your win/loss record</p>
               </div>
             </CardContent>
