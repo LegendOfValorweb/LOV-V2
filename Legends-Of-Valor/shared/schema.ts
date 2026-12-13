@@ -404,6 +404,14 @@ export const accounts = pgTable("accounts", {
   reputationData: jsonb("reputation_data").$type<Record<string, number>>().default({}),
   npcFloor: integer("npc_floor").notNull().default(1),
   npcLevel: integer("npc_level").notNull().default(1),
+  // Deepest tower floor ever reached. Prestige resets npcFloor but not this
+  // record, so a reincarnated champion can skip back to floors they cleared.
+  highestNpcFloor: integer("highest_npc_floor").notNull().default(1),
+  // One artifact, assigned at random the first time a player reaches
+  // Mythical Legend ★1. Its ten sockets hold only Mythical Legend tier gear
+  // and every bonus it grants applies in PvP only (never in the Mystic Tower).
+  artifactId: text("artifact_id"),
+  artifactSlots: jsonb("artifact_slots").notNull().default([]).$type<string[]>(),
   equippedPetId: varchar("equipped_pet_id"),
   lastActive: timestamp("last_active").defaultNow(),
   // V2: Story progression tracking

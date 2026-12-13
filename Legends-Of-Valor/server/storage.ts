@@ -14,7 +14,7 @@ export interface IStorage {
   updateAccountWins(id: string, wins: number): Promise<Account | undefined>;
   updateAccountLosses(id: string, losses: number): Promise<Account | undefined>;
   updateAccountResources(id: string, data: Partial<Pick<Account, "rubies" | "soulShards" | "focusedShards" | "pets" | "soulGins" | "beakCoins">>): Promise<Account | undefined>;
-  updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "geneticTraits">>): Promise<Account | undefined>;
+  updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "geneticTraits" | "artifactId" | "artifactSlots">>): Promise<Account | undefined>;
   capAccountResources(id: string): Promise<void>;
   
   getInventoryByAccount(accountId: string): Promise<InventoryItem[]>;
@@ -318,7 +318,7 @@ export class DatabaseStorage implements IStorage {
     return account || undefined;
   }
 
-  async updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "pvpWins" | "pvpLosses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "valorTokens" | "geneticTraits">>): Promise<Account | undefined> {
+  async updateAccount(id: string, data: Partial<Pick<Account, "gold" | "rubies" | "soulShards" | "focusedShards" | "trainingPoints" | "petExp" | "runes" | "pets" | "stats" | "equipped" | "rank" | "wins" | "losses" | "pvpWins" | "pvpLosses" | "baseTier" | "baseSkin" | "trophies" | "soulGins" | "beakCoins" | "valorTokens" | "geneticTraits" | "artifactId" | "artifactSlots">>): Promise<Account | undefined> {
     const cap = (val: number | undefined) => val !== undefined ? Math.min(val, Number.MAX_SAFE_INTEGER) : undefined;
     const cappedData = {
       ...data,
@@ -579,7 +579,13 @@ export class DatabaseStorage implements IStorage {
   async updateNpcProgress(id: string, floor: number, level: number): Promise<Account | undefined> {
     const [account] = await db
       .update(accounts)
-      .set({ npcFloor: floor, npcLevel: level })
+      .set({
+        npcFloor: floor,
+        npcLevel: level,
+        // Keep the deepest floor ever reached — prestige resets npcFloor but not
+        // this record, which powers the tower "skip ahead" option.
+        highestNpcFloor: sql`GREATEST(${accounts.highestNpcFloor}, ${floor})`,
+      })
       .where(eq(accounts.id, id))
       .returning();
     return account || undefined;

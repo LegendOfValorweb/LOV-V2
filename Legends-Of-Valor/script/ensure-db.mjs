@@ -118,6 +118,13 @@ const SCHEMA_PATCHES = [
   `CREATE INDEX IF NOT EXISTS quest_reward_requests_status_idx ON public.quest_reward_requests (status)`,
   // Reforging level on gear (added with the gear/gem overhaul).
   `ALTER TABLE public.inventory_items ADD COLUMN IF NOT EXISTS upgrade_level integer NOT NULL DEFAULT 0`,
+  // Deepest tower floor ever reached (survives prestige resets; powers the skip).
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS highest_npc_floor integer NOT NULL DEFAULT 1`,
+  `UPDATE public.accounts SET highest_npc_floor = npc_floor WHERE highest_npc_floor < npc_floor`,
+  // One artifact per player (granted at Mythical Legend ★1) and its ten
+  // Mythical-Legend-only sockets.
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS artifact_id text`,
+  `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS artifact_slots jsonb NOT NULL DEFAULT '[]'::jsonb`,
   `DO $$ BEGIN
      ALTER TABLE public.player_inbox
        ADD CONSTRAINT player_inbox_account_id_accounts_id_fk

@@ -23,6 +23,7 @@ import {
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
+import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -191,6 +192,20 @@ async function checkAndAutoRankUp(accountId: string, wins: number, floor: number
           ? `You have been promoted to ${newRank}! Your gathered materials were consumed in the ascension.`
           : `You have been promoted to ${newRank}!`,
       });
+
+      // First star rank: the account's one artifact is assigned at random.
+      // Prestige resets rank to Novice but keeps the artifact, so the
+      // artifactId guard makes this a true one-time grant.
+      if (!account.artifactId && newRank.startsWith("Mythical Legend ★")) {
+        const artifact = randomArtifact();
+        await storage.updateAccount(accountId, { artifactId: artifact.id });
+        broadcastToPlayer(accountId, "artifactGranted", {
+          artifactId: artifact.id,
+          name: artifact.name,
+          skillName: artifact.skill.name,
+          message: `The ${artifact.name} awakens — your artifact, bound to you alone.`,
+        });
+      }
 
       const rankClaimed = await checkAndClaimOnRankUp(accountId, account.username, account.race, newRank);
       if (rankClaimed.length > 0) {
@@ -523,6 +538,24 @@ export async function registerRoutes(
         stats.Luck += Number(s.Luck) || 0;
       }
     }
+    // Artifact sockets (PvP only): up to ten Mythical Legend items add their
+    // stats on top of the normal equipment slots.
+    const socketedIds = (((account as any).artifactSlots as string[]) || []);
+    if (socketedIds.length > 0 && (account as any).artifactId) {
+      const byId = new Map(inventory.map(i => [i.id, i]));
+      const counted = new Set<string>();
+      for (const socketId of socketedIds) {
+        const invItem = byId.get(socketId);
+        if (!invItem || counted.has(socketId)) continue;
+        counted.add(socketId);
+        const s = (invItem.stats || {}) as Record<string, unknown>;
+        stats.Str  += Number(s.Str)  || 0;
+        stats.Def  += Number(s.Def)  || 0;
+        stats.Spd  += Number(s.Spd)  || 0;
+        stats.Int  += Number(s.Int)  || 0;
+        stats.Luck += Number(s.Luck) || 0;
+      }
+    }
     if (petRows.length > 0) {
       const ps = (petRows[0] as any).stats || {};
       stats.Str  += ps.Str  || 0;
@@ -573,8 +606,21 @@ export async function registerRoutes(
       Object.assign(stats, boosted);
     }
 
-    // Apply rank stat bonus — final step, affects ALL combat modes that use these stats
-    return applyRankStatBonus(stats, (account as any).rank);
+    // Apply rank stat bonus
+    const ranked = applyRankStatBonus(stats, (account as any).rank);
+
+    // Artifact stat surge (PvP only). computeCombatStats is used by the PvP
+    // duel flow alone, so the Mystic Tower never sees these numbers.
+    const artifactSurge = artifactPvpBonuses((account as any).artifactId).statBoostPct;
+    if (artifactSurge <= 0) return ranked;
+    const surgeMult = 1 + artifactSurge;
+    return {
+      Str:  Math.round(ranked.Str  * surgeMult),
+      Def:  Math.round(ranked.Def  * surgeMult),
+      Spd:  Math.round(ranked.Spd  * surgeMult),
+      Int:  Math.round(ranked.Int  * surgeMult),
+      Luck: Math.round(ranked.Luck * surgeMult),
+    };
   }
 
   // Helper: resolve equipped inventory items by UUID (new) or itemId (legacy fallback).
@@ -775,6 +821,22 @@ export async function registerRoutes(
       raceDodgeBonus, raceDamageReduction, raceThornsPct, raceCounterChance, raceBonusDamagePct,
       gearBonuses,
     };
+  }
+
+  // Fold an artifact's PvP-only skill into the same bonus fields race passives
+  // use. Only the PvP duel flow calls this — the Mystic Tower never does.
+  function applyArtifactToExtras<T extends {
+    raceCritBonus: number;
+    raceLifeStealPct: number;
+    raceBonusDamagePct: number;
+    raceDamageReduction: number;
+  }>(extras: T, artifactId?: string | null): T {
+    const bonuses = artifactPvpBonuses(artifactId);
+    extras.raceCritBonus += bonuses.critPct;
+    extras.raceLifeStealPct += bonuses.lifestealPct;
+    extras.raceBonusDamagePct += bonuses.damagePct;
+    extras.raceDamageReduction += bonuses.guardPct;
+    return extras;
   }
 
   app.get("/api/server/status", (req, res) => {
@@ -1520,6 +1582,14 @@ export async function registerRoutes(
             }
             assignedUUIDs.add(candidate.id);
             normalized[slot] = candidate.id;
+          }
+        }
+        // Artifact sockets are already in use: equipping the same piece in a
+        // normal slot would count it twice in PvP.
+        const socketedIds = new Set((((await storage.getAccount(accountId))?.artifactSlots) || []) as string[]);
+        for (const [slot, value] of Object.entries(normalized)) {
+          if (value && socketedIds.has(value)) {
+            return res.status(400).json({ error: `Item in slot '${slot}' is socketed in your artifact. Unsocket it first.` });
           }
         }
         body.equipped = normalized as typeof body.equipped;
@@ -2442,6 +2512,13 @@ export async function registerRoutes(
 
   app.delete("/api/accounts/:accountId/inventory/:itemId", async (req, res) => {
     try {
+      const item = await storage.getInventoryItem(req.params.itemId);
+      if (item) {
+        const owner = await storage.getAccount(item.accountId);
+        if (((owner?.artifactSlots || []) as string[]).includes(item.id)) {
+          return res.status(400).json({ error: "Cannot remove gear socketed in an artifact. Unsocket it first." });
+        }
+      }
       await storage.removeFromInventory(req.params.itemId);
       res.status(204).send();
     } catch (error) {
@@ -2478,6 +2555,11 @@ export async function registerRoutes(
       const equippedSlots = Object.values(account.equipped || {}) as (string | null | undefined)[];
       if (equippedSlots.includes(inventoryItem.id) || equippedSlots.includes(inventoryItem.itemId)) {
         return res.status(400).json({ error: "Cannot sell an equipped item. Unequip it first." });
+      }
+
+      // Gear socketed in the artifact is in use too.
+      if (((account.artifactSlots || []) as string[]).includes(inventoryItem.id)) {
+        return res.status(400).json({ error: "Cannot sell gear socketed in your artifact. Unsocket it first." });
       }
 
       // Get item price from the request body (frontend sends it based on items-data.ts)
@@ -3437,6 +3519,9 @@ export async function registerRoutes(
           getPlayerCombatExtras(challenger.id, challenger.equippedRacePassive),
           getPlayerCombatExtras(challenged.id, challenged.equippedRacePassive),
         ]);
+        // Artifact skills are PvP-only and ride along with the race passives.
+        applyArtifactToExtras(cExtras, challenger.artifactId);
+        applyArtifactToExtras(dExtras, challenged.artifactId);
 
         const p1 = combatState.player1;
         const p2 = combatState.player2;
@@ -4674,6 +4759,21 @@ export async function registerRoutes(
     // can only be earned by clearing it.
     return playerRanks[expectedRankIndex(globalLevel - 100)] ?? "Mythical Legend";
   };
+
+  // Highest floor a player may skip back to after a prestige reset: the deepest
+  // floor they ever reached, clamped by the rank gates they can currently pass.
+  const getTowerSkipTarget = (account: { npcFloor?: number | null; highestNpcFloor?: number | null; rank?: string | null }): number | null => {
+    const floor = account.npcFloor || 1;
+    const record = Math.max(1, account.highestNpcFloor ?? 1);
+    if (record <= floor) return null;
+    const playerRankIndex = playerRanks.indexOf(account.rank as any);
+    for (let f = record; f > floor; f--) {
+      const requiredRank = getNpcRankRequirement((f - 1) * 100 + 1);
+      const requiredIndex = requiredRank ? playerRanks.indexOf(requiredRank as any) : -1;
+      if (requiredIndex === -1 || playerRankIndex >= requiredIndex) return f;
+    }
+    return null;
+  };
   
   // Challenge NPC
   app.post("/api/accounts/:accountId/npc-battle", async (req, res) => {
@@ -4889,11 +4989,11 @@ export async function registerRoutes(
         // Advance to next level (sequential progression - no skipping)
         if (level >= 100) {
           // Beat the floor boss, advance to next floor
-          if (floor < 50) {
+          if (floor < MAX_TOWER_FLOOR) {
             newFloor = floor + 1;
             newLevel = 1;
           }
-          // If floor 50, stay at max
+          // On the final floor, stay at max
         } else {
           newLevel = level + 1;
         }
@@ -5273,10 +5373,148 @@ export async function registerRoutes(
         requiredTroops,
         playerTroops,
         hasTroops,
+        highestFloor: Math.max(1, account.highestNpcFloor ?? 1),
+        skipTarget: getTowerSkipTarget(account),
       });
     } catch (error) {
       console.error("Error in get-current-npc:", error);
       res.status(500).json({ error: "Failed to get current NPC" });
+    }
+  });
+
+  // Skip back to the deepest floor already cleared (used after a prestige reset
+  // so players do not re-grind thousands of levels they have beaten before).
+  app.post("/api/accounts/:accountId/tower-skip", async (req, res) => {
+    try {
+      const account = await storage.getAccount(req.params.accountId);
+      if (!account || account.role !== "player") {
+        return res.status(404).json({ error: "Player not found" });
+      }
+
+      const floor = account.npcFloor || 1;
+      const record = Math.max(1, account.highestNpcFloor ?? 1);
+      if (record <= floor) {
+        return res.status(400).json({ error: "You have no cleared floors to skip to." });
+      }
+
+      const target = getTowerSkipTarget(account);
+      if (!target) {
+        const requiredRank = getNpcRankRequirement((record - 1) * 100 + 1);
+        return res.status(403).json({
+          error: `Your rank is too low to skip ahead — Floor ${record} demands ${requiredRank ?? "a higher rank"}.`,
+          requiredRank,
+        });
+      }
+
+      await storage.updateNpcProgress(account.id, target, 1);
+      evictAccountCache(account.id);
+      res.json({
+        success: true,
+        floor: target,
+        level: 1,
+        skippedFrom: floor,
+        message: `Skipped ahead to Floor ${target}.`,
+      });
+    } catch (error) {
+      console.error("Tower skip error:", error);
+      res.status(500).json({ error: "Failed to skip tower floors" });
+    }
+  });
+
+  // ── Artifacts ──────────────────────────────────────────────────────────────
+  // One artifact per player, assigned at random the first time they reach
+  // Mythical Legend ★1. Its ten sockets only take Mythical Legend tier gear and
+  // every bonus it grants is PvP-only (never in the Mystic Tower).
+
+  app.get("/api/accounts/:accountId/artifact", async (req, res) => {
+    try {
+      const account = await storage.getAccount(req.params.accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const artifact = getArtifact(account.artifactId);
+      if (!artifact) {
+        return res.json({
+          artifact: null,
+          slots: [],
+          slotCount: ARTIFACT_SLOT_COUNT,
+          gearTier: ARTIFACT_GEAR_TIER,
+          pvpBonuses: artifactPvpBonuses(null),
+        });
+      }
+
+      const inventory = await storage.getInventoryByAccount(account.id);
+      const byId = new Map(inventory.map(i => [i.id, i]));
+      const slots = (account.artifactSlots || [])
+        .map(id => byId.get(id))
+        .filter((row): row is NonNullable<typeof row> => !!row)
+        .map(row => ({ inventoryItemId: row.id, itemId: row.itemId, stats: row.stats, upgradeLevel: row.upgradeLevel }));
+
+      res.json({
+        artifact,
+        slots,
+        slotCount: ARTIFACT_SLOT_COUNT,
+        gearTier: ARTIFACT_GEAR_TIER,
+        pvpBonuses: artifactPvpBonuses(artifact.id),
+      });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to load artifact" });
+    }
+  });
+
+  app.post("/api/accounts/:accountId/artifact/socket", async (req, res) => {
+    try {
+      const { inventoryItemId } = z.object({ inventoryItemId: z.string() }).parse(req.body);
+      const account = await storage.getAccount(req.params.accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const artifact = getArtifact(account.artifactId);
+      if (!artifact) {
+        return res.status(403).json({ error: "You have not earned an artifact yet. Reach Mythical Legend ★1 to be granted one." });
+      }
+
+      const slots = [...(account.artifactSlots || [])];
+      if (slots.length >= ARTIFACT_SLOT_COUNT) {
+        return res.status(400).json({ error: `All ${ARTIFACT_SLOT_COUNT} artifact slots are full.` });
+      }
+      if (slots.includes(inventoryItemId)) {
+        return res.status(400).json({ error: "That gear is already socketed." });
+      }
+
+      const item = await storage.getInventoryItem(inventoryItemId);
+      if (!item || item.accountId !== account.id) {
+        return res.status(404).json({ error: "Item not found in your inventory" });
+      }
+
+      const { getItemById } = await import("../client/src/lib/items-data");
+      if (getItemById(item.itemId)?.tier !== ARTIFACT_GEAR_TIER) {
+        return res.status(400).json({ error: "Only Mythical Legend rank gear can be socketed into an artifact." });
+      }
+
+      const equippedValues = Object.values((account.equipped || {}) as Record<string, string | null>);
+      if (equippedValues.includes(item.id) || equippedValues.includes(item.itemId)) {
+        return res.status(400).json({ error: "Unequip that gear before socketing it into your artifact." });
+      }
+
+      slots.push(item.id);
+      await storage.updateAccount(account.id, { artifactSlots: slots });
+      res.json({ success: true, slots });
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid request", details: error.errors });
+      }
+      res.status(500).json({ error: "Failed to socket gear" });
+    }
+  });
+
+  app.delete("/api/accounts/:accountId/artifact/socket/:inventoryItemId", async (req, res) => {
+    try {
+      const account = await storage.getAccount(req.params.accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+      const slots = (account.artifactSlots || []).filter(id => id !== req.params.inventoryItemId);
+      await storage.updateAccount(account.id, { artifactSlots: slots });
+      res.json({ success: true, slots });
+    } catch (error) {
+      res.status(500).json({ error: "Failed to unsocket gear" });
     }
   });
 
@@ -12309,6 +12547,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         npcFloor: newFloor,
         npcLevel: newLevel,
+        highestNpcFloor: sql`GREATEST(${accounts.highestNpcFloor}, ${newFloor})`,
       }).where(eq(accounts.id, req.params.id));
       evictAccountCache(req.params.id);
       
