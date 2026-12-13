@@ -49,7 +49,7 @@ const rewardLabels = (rewards: QuestRewards) =>
 
 export default function Christmas() {
   const [, navigate] = useLocation();
-  const { account, refetchAccount } = useGame();
+  const { account, refetchAccount, isLoading: isAccountLoading } = useGame();
   const { toast } = useToast();
 
   const [busy, setBusy] = useState<string | null>(null);
@@ -167,6 +167,9 @@ export default function Christmas() {
     }
   };
 
+  // The player profile loads asynchronously: wait for it before deciding the
+  // visitor is signed out, otherwise opening the event bounces straight home.
+  if (isAccountLoading) return null;
   if (!account) {
     navigate("/");
     return null;

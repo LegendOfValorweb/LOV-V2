@@ -12,7 +12,7 @@ import bcrypt from "bcryptjs";
 // Roster: the four founding rivals plus ten rivals for every playable race,
 // ranging from fresh recruits (powerLevel 0.05) to near-champions (0.95).
 const FOUNDING_NPCS = [
-  { username: "ZeroChill",      password: "npc_zerochill_2024",      powerLevel: 1.0, race: "elf",       gender: "female" },
+  { username: "ZeroChill",      password: "npc_zerochill_2024",      powerLevel: 0.95, race: "elf",      gender: "female" },
   { username: "Rektangle",      password: "npc_rektangle_2024",      powerLevel: 0.7, race: "demon",     gender: "male"   },
   { username: "IronMike",       password: "npc_ironmike_2024",       powerLevel: 0.4, race: "dwarf",     gender: "male"   },
   { username: "MainCharacter",  password: "npc_maincharacter_2024",  powerLevel: 0.0, race: "elemental", gender: "female" },
@@ -100,11 +100,21 @@ const LEGACY_SURNAMES: Record<string, string[]> = {
 // Gen 1 title prefixes, index-matched to the gen 2 first names above.
 const LEGACY_PREFIXES = ["Adept", "Knight", "Warden", "Ranger", "Seer", "Champion", "Vanguard", "Sentinel", "Mystic", "Highlord"];
 
+// The champion rival holds the top of the roster. He also keeps pace with the
+// strongest real player's kill count (see progressNPCAccounts).
+export const NPC_CHAMPION = "noobslayer";
+
+// Per-handle power overrides for the default spread below.
+const NPC_POWER_OVERRIDES: Record<string, number> = {
+  [NPC_CHAMPION]: 1.0,
+};
+
 const RACE_NPCS = Object.entries(RACE_NPC_HANDLES).flatMap(([race, handles]) =>
   handles.map((handle, index) => ({
     username: handle,
     password: `npc_${handle.toLowerCase()}_2024`,
-    powerLevel: Number((0.05 + (index / (handles.length - 1)) * 0.9).toFixed(2)),
+    powerLevel: NPC_POWER_OVERRIDES[handle]
+      ?? Number((0.05 + (index / (handles.length - 1)) * 0.9).toFixed(2)),
     race,
     gender: index % 2 === 0 ? "female" : "male",
   })),
@@ -397,6 +407,8 @@ interface LadderBand {
   minLevel: number;
   maxLevel: number;
   maxRankIndex: number;
+  /** Kill count of the strongest real player — the champion rival's pace. */
+  topWins: number;
 }
 
 /**
@@ -442,18 +454,29 @@ async function playerLadderBand(): Promise<LadderBand> {
 
   // Fresh server: nobody has progressed yet, so every rival is a fresh recruit too.
   if (players.length === 0) {
-    return { minPower: NPC_REFERENCE_POWER, maxPower: NPC_REFERENCE_POWER, minLevel: 1, maxLevel: 1, maxRankIndex: 0 };
+    return { minPower: NPC_REFERENCE_POWER, maxPower: NPC_REFERENCE_POWER, minLevel: 1, maxLevel: 1, maxRankIndex: 0, topWins: 0 };
   }
 
   const powers = await Promise.all(players.map(displayedPower));
   const levels = players.map(playerLevel);
+  const maxPower = Math.max(1, Math.max(...powers));
+  // Early or thin servers can collapse the players' band to a single point,
+  // which would give every rival identical stats. Widen it downward so the
+  // roster still reads as a ladder (strongest rival just under the top player,
+  // weakest at the bottom) instead of a wall of clones.
+  const minPower = Math.min(
+    Math.max(1, Math.min(...powers)),
+    Math.max(1, maxPower - Math.max(25, Math.round(maxPower * 0.2))),
+  );
   return {
-    minPower: Math.max(1, Math.min(...powers)),
-    maxPower: Math.max(1, Math.max(...powers)),
+    minPower,
+    maxPower,
     minLevel: Math.max(1, Math.min(...levels)),
     maxLevel: Math.max(1, Math.max(...levels)),
     // No rival out-ranks the best real player on the server.
     maxRankIndex: Math.max(...players.map(acc => Math.max(0, playerRanks.indexOf(acc.rank as PlayerRank)))),
+    // The champion rival matches this kill count instead of lagging behind it.
+    topWins: Math.max(0, ...players.map(acc => acc.wins ?? 0)),
   };
 }
 
@@ -584,9 +607,12 @@ export async function progressNPCAccounts() {
     }
 
     // A rival's record never runs ahead of the tower it actually holds: one win
-    // per tower level, exactly like a real player who keeps climbing.
+    // per tower level, exactly like a real player who keeps climbing. The
+    // champion rival is the exception — he tracks the top player's kill count.
     const levelAfter = (newFloor - 1) * LEVELS_PER_FLOOR + newLevel;
-    newWins = Math.min(newWins, levelAfter);
+    newWins = npc.username === NPC_CHAMPION
+      ? Math.max(newWins, band.topWins)
+      : Math.min(newWins, levelAfter);
     // Rivals rank up on the player ladder: wins AND floor, one step at a time.
     const rank = rankForRival(newWins, newFloor, band.maxRankIndex);
 

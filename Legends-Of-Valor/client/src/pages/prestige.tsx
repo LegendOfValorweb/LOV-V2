@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { AscensionCutscene } from "@/components/ascension-cutscene";
+import { MysticWheel } from "@/components/mystic-wheel";
 
 // ─── Static prestige data (mirrors server) ────────────────────────────────────
 const PRESTIGE_PERKS = [
@@ -378,6 +379,9 @@ export default function Prestige() {
                 })}
               </div>
             </div>
+
+            {/* Mystic Shard Wheel */}
+            <MysticWheel />
           </div>
         )}
 
