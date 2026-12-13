@@ -246,6 +246,9 @@ export default function ResearchLab() {
       toast({ title: "Weapon Crafted!", description: `${FOREST_WEAPONS[weaponIndex].name} added to inventory!` });
       const accRes = await fetch(`/api/accounts/${account.id}`);
       if (accRes.ok) setAccount(await accRes.json());
+      // Pull the crafted weapon (and the consumed materials) into the live
+      // inventory so the next screen already shows them.
+      await refreshInventory();
     } catch (error: any) {
       const data = await error?.json?.() || {};
       toast({ title: "Crafting Failed", description: data.error || "Check you have all the required forest materials.", variant: "destructive" });
