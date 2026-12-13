@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { db } from "./db";
 import { accounts, inventoryItems, pets, playerRanks, EXTRA_WEAPON_SLOTS } from "@shared/schema";
-import { ALL_ITEMS } from "../client/src/lib/items-data";
+import { getItemById, getResourceById } from "../client/src/lib/items-data";
 import { gemFromItemId } from "@shared/gems-data";
 import { evictAccountCache, evictInventoryCache } from "./storage";
 
@@ -227,12 +227,14 @@ export async function diagnoseCharacter(accountId: string): Promise<CharacterRep
   }
 
   for (const item of inventory) {
-    if (!ALL_ITEMS.some((def) => def.id === item.itemId) && !gemFromItemId(item.itemId)) {
+    // Gear, gathered resources and gems all live in inventory_items, so all
+    // three catalogues count as known.
+    if (!getItemById(item.itemId) && !getResourceById(item.itemId) && !gemFromItemId(item.itemId)) {
       report(
         "error",
         `inventory.${item.id}`,
         "Unknown item in inventory",
-        `Row ${item.id} holds item "${item.itemId}", which is not in the item catalog.`,
+        `Row ${item.id} holds item "${item.itemId}", which is not in the item, resource or gem catalog.`,
       );
     }
     if (!Array.isArray(item.gems)) {
@@ -256,11 +258,9 @@ export async function diagnoseCharacter(accountId: string): Promise<CharacterRep
       report("error", `pets.${id}`, "Pet on the profile is missing", `The profile lists pet "${id}", but that pet no longer exists.`);
     }
   }
-  for (const pet of petRows) {
-    if (!listedPetIds.includes(pet.id)) {
-      report("warning", `pets.unlisted.${pet.id}`, "Pet not listed on the profile", `Pet "${pet.name}" (${pet.id}) exists but is not in the profile's pet list.`);
-    }
-  }
+  // The pets table is the real pet list — the profile's legacy pets array is
+  // not what the pet page, battles or the HUD read, so a pet that only exists
+  // in the table is healthy, not a bug.
   if (account.equippedPetId && !petIds.has(account.equippedPetId)) {
     report("error", "pets.equipped", "Equipped pet is missing", `The equipped pet "${account.equippedPetId}" no longer exists.`);
   }
