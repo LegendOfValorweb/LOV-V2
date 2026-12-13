@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { FlaskConical, Sparkles, BookOpen, Wrench, Zap, ArrowUpRight, Star, Sword, Lock } from "lucide-react";
 import { playerRanks } from "@shared/schema";
+import { CRAFTING_MAT_RECIPE } from "@shared/balance";
 import { FOREST_WEAPONS } from "@/lib/items-data";
 
 const RESEARCH_PROJECTS = [
@@ -117,9 +118,10 @@ const FOREST_WEAPON_RECIPES_UI = [
 export default function ResearchLab() {
   useZoneDiscovery("research_lab");
   const [, navigate] = useLocation();
-  const { account, setAccount } = useGame();
+  const { account, setAccount, inventory, refreshInventory, refetchAccount } = useGame();
   const { toast } = useToast();
   const [isWorking, setIsWorking] = useState<string | null>(null);
+  const [isRefining, setIsRefining] = useState(false);
   const [activeTab, setActiveTab] = useState("research");
 
   useEffect(() => {
@@ -171,6 +173,33 @@ export default function ResearchLab() {
     const accRes = await fetch(`/api/accounts/${account.id}`);
     if (accRes.ok) setAccount(await accRes.json());
     setIsWorking(null);
+  };
+
+  const mythrilOreCount = inventory.filter(item => item.itemId === CRAFTING_MAT_RECIPE.itemId).length;
+
+  const canRefine = (quantity: number) =>
+    !isRefining
+    && mythrilOreCount >= CRAFTING_MAT_RECIPE.orePerMat * quantity
+    && (account.gold ?? 0) >= CRAFTING_MAT_RECIPE.goldPerMat * quantity;
+
+  const handleRefineCraftingMats = async (quantity: number) => {
+    setIsRefining(true);
+    try {
+      await apiRequest("POST", "/api/craft/crafting-mats", { accountId: account.id, quantity });
+      toast({
+        title: "Crafting Mats Refined!",
+        description: `+${quantity} Crafting Mats (−${(CRAFTING_MAT_RECIPE.goldPerMat * quantity).toLocaleString()} gold, −${CRAFTING_MAT_RECIPE.orePerMat * quantity} ${CRAFTING_MAT_RECIPE.itemName})`,
+      });
+      await Promise.all([refreshInventory(), refetchAccount()]);
+    } catch (err: any) {
+      const raw = String(err?.message || "");
+      let message = "Refining failed";
+      try {
+        message = JSON.parse(raw.slice(raw.indexOf("{"))).error || message;
+      } catch {}
+      toast({ title: "Refining Failed", description: message, variant: "destructive" });
+    }
+    setIsRefining(false);
   };
 
   const handleCraft = async (recipeId: string, cost: number) => {
@@ -296,6 +325,48 @@ export default function ResearchLab() {
             </TabsContent>
 
             <TabsContent value="crafting" className="space-y-2 mt-0">
+              <Card className="bg-emerald-950/40 border-emerald-700/40">
+                <CardContent className="p-3">
+                  <div className="flex items-start gap-3">
+                    <span className="text-2xl shrink-0">🧱</span>
+                    <div className="flex-1 min-w-0">
+                      <h3 className="text-sm font-semibold text-white">Crafting Mats</h3>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        Refine {CRAFTING_MAT_RECIPE.itemName} into Crafting Mats, consumed by Mythical Legend star ascensions.
+                      </p>
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        <Badge variant="outline" className="text-[10px] h-4 bg-blue-950/50 border-blue-800/40 text-blue-300">
+                          {CRAFTING_MAT_RECIPE.itemName} x{CRAFTING_MAT_RECIPE.orePerMat}
+                        </Badge>
+                        <Badge variant="outline" className="text-[10px] h-4 bg-blue-950/50 border-blue-800/40 text-blue-300">
+                          {CRAFTING_MAT_RECIPE.goldPerMat.toLocaleString()} gold each
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-emerald-300 mt-1">
+                        You have {mythrilOreCount} {CRAFTING_MAT_RECIPE.itemName} · {(account.craftingMats ?? 0).toLocaleString()} Crafting Mats
+                      </p>
+                    </div>
+                    <div className="shrink-0 flex flex-col gap-1">
+                      <Button
+                        size="sm"
+                        disabled={!canRefine(1)}
+                        onClick={() => handleRefineCraftingMats(1)}
+                        className="text-xs h-8 bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/40"
+                      >
+                        Craft x1
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={!canRefine(10)}
+                        onClick={() => handleRefineCraftingMats(10)}
+                        className="text-xs h-8 bg-emerald-800 hover:bg-emerald-700 border border-emerald-600/40"
+                      >
+                        Craft x10
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
               {CRAFTING_RECIPES.map(recipe => {
                 const canAfford = (account.gold ?? 0) >= recipe.cost;
                 return (

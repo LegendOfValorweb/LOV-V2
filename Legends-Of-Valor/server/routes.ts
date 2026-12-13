@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, CRAFTING_MAT_RECIPE, type StarRankUpCost } from "@shared/balance";
 import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
 import { MYSTIC_WHEEL_COST, MYSTIC_WHEEL_SLICES, MYSTIC_WHEEL_SHARD_SLICES, MYSTIC_WHEEL_SHARD_AMOUNT } from "@shared/mystic-wheel";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
@@ -18736,6 +18736,56 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error crafting item:", error);
       res.status(400).json({ error: error instanceof Error ? error.message : "Crafting failed" });
+    }
+  });
+
+  // Research Lab: refine Mythril Ore into Crafting Mats (consumed by star ascensions).
+  app.post("/api/craft/crafting-mats", async (req, res) => {
+    try {
+      const { accountId, quantity } = z.object({
+        accountId: z.string(),
+        quantity: z.number().int().min(1).max(CRAFTING_MAT_RECIPE.maxBatch),
+      }).parse(req.body);
+
+      const account = await storage.getAccount(accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+
+      const goldCost = CRAFTING_MAT_RECIPE.goldPerMat * quantity;
+      const oreCost = CRAFTING_MAT_RECIPE.orePerMat * quantity;
+
+      if (account.gold < goldCost) {
+        return res.status(400).json({ error: `Need ${goldCost.toLocaleString()} gold (have ${account.gold.toLocaleString()})` });
+      }
+
+      const oreRows = await db.select().from(inventoryItems)
+        .where(and(eq(inventoryItems.accountId, accountId), eq(inventoryItems.itemId, CRAFTING_MAT_RECIPE.itemId)))
+        .limit(oreCost);
+
+      if (oreRows.length < oreCost) {
+        return res.status(400).json({ error: `Need ${oreCost} ${CRAFTING_MAT_RECIPE.itemName} (have ${oreRows.length})` });
+      }
+
+      for (const ore of oreRows) {
+        await db.delete(inventoryItems).where(eq(inventoryItems.id, ore.id));
+      }
+
+      await storage.updateAccount(accountId, {
+        gold: account.gold - goldCost,
+        craftingMats: (account.craftingMats ?? 0) + quantity,
+      } as any);
+      evictAccountCache(accountId);
+      evictInventoryCache(accountId);
+
+      const updated = await storage.getAccount(accountId);
+      res.json({
+        success: true,
+        crafted: quantity,
+        gold: updated?.gold ?? account.gold - goldCost,
+        craftingMats: updated?.craftingMats ?? (account.craftingMats ?? 0) + quantity,
+      });
+    } catch (error) {
+      console.error("Error refining crafting mats:", error);
+      res.status(400).json({ error: error instanceof Error ? error.message : "Refining failed" });
     }
   });
 

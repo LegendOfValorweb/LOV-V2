@@ -380,6 +380,18 @@ export function starRankUpCost(star: number): StarRankUpCost {
   };
 }
 
+// ─── Crafting Mats (refined in the Research Lab) ─────────────────────────────
+// Crafting Mats are the account resource every star ascension consumes. They
+// are refined in the Research Lab's crafting bench from Mythril Ore, which is
+// mined in the Mountain Caverns.
+export const CRAFTING_MAT_RECIPE = {
+  itemId: "mythril_ore",
+  itemName: "Mythril Ore",
+  orePerMat: 1,
+  goldPerMat: 500,
+  maxBatch: 500,
+} as const;
+
 /** Cost to ascend to `rank`, or null for base (non-star) ranks. */
 export function starRankUpCostForRank(rank: string): StarRankUpCost | null {
   const star = Number(String(rank).split("★")[1]);
