@@ -150,6 +150,10 @@ const SCHEMA_PATCHES = [
    END $$`,
   // Reforging level on gear (added with the gear/gem overhaul).
   `ALTER TABLE public.inventory_items ADD COLUMN IF NOT EXISTS upgrade_level integer NOT NULL DEFAULT 0`,
+  // Pet exp as bigint: extended-tower wins award `globalLevel * 100` exp, which
+  // passes the int4 ceiling and made the whole NPC battle request fail with
+  // `value "..." is out of range for type integer` once a pet got close to it.
+  `ALTER TABLE public.pets ALTER COLUMN exp TYPE bigint USING exp::bigint`,
   // Deepest tower floor ever reached (survives prestige resets; powers the skip).
   `ALTER TABLE public.accounts ADD COLUMN IF NOT EXISTS highest_npc_floor integer NOT NULL DEFAULT 1`,
   `UPDATE public.accounts SET highest_npc_floor = npc_floor WHERE highest_npc_floor < npc_floor`,

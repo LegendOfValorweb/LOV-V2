@@ -978,7 +978,9 @@ export const pets = pgTable("pets", {
   element: text("element").notNull().$type<PetElement>().default("Fire"),
   elements: text("elements").array().$type<PetElement[]>().default(sql`ARRAY['Fire']::text[]`),
   tier: text("tier").notNull().$type<PetTier>().default("egg"),
-  exp: integer("exp").notNull().default(0),
+  // bigint: tower wins award `globalLevel * 100` exp, which passes the int4
+  // ceiling (2,147,483,647) for pets that climb the extended tower.
+  exp: bigint("exp", { mode: "number" }).notNull().default(0),
   stats: jsonb("stats").notNull().default({ Str: 1, Spd: 1, Luck: 1, ElementalPower: 1 }).$type<PetStats>(),
   bondLevel: integer("bond_level").notNull().default(0),
   rebirthCount: integer("rebirth_count").notNull().default(0),
