@@ -27,6 +27,7 @@ import {
   Shield
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
+import { MysticWheel } from "@/components/mystic-wheel";
 
 type LeaderboardEntry = {
   accountId?: string;
@@ -308,6 +309,8 @@ export default function Leaderboard() {
             </div>
           </CardContent>
         </Card>
+
+        <MysticWheel />
       </main>
     </div>
   );

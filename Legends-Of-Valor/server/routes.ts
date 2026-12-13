@@ -24,6 +24,7 @@ import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
 import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, isTowerBoss, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
 import { getArtifact, artifactPvpBonuses, randomArtifact, ARTIFACT_SLOT_COUNT, ARTIFACT_GEAR_TIER } from "@shared/artifacts-data";
+import { MYSTIC_WHEEL_COST, MYSTIC_WHEEL_SLICES, MYSTIC_WHEEL_SHARD_SLICES, MYSTIC_WHEEL_SHARD_AMOUNT } from "@shared/mystic-wheel";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -20725,6 +20726,32 @@ export async function registerRoutes(
       evictAccountCache(accountId);
       await db.insert(casinoHistory).values({ accountId, game: "wheel", betAmount, outcome: { idx, ...segment }, payout, netGain });
       res.json({ segmentIndex: idx, segment, payout, netGain, newGold });
+    } catch (e) {
+      if (e instanceof z.ZodError) return res.status(400).json({ error: e.errors[0].message });
+      res.status(500).json({ error: "Wheel spin failed" });
+    }
+  });
+
+  // Hall of Champions — Mystic Shard Wheel.
+  // Flat gold cost per spin, no bet sizing: 3 of 100 slices pay a Mystic Shard.
+  app.post("/api/mystic-wheel/spin", async (req, res) => {
+    try {
+      const { accountId } = z.object({ accountId: z.string() }).parse(req.body);
+      const account = await storage.getAccount(accountId);
+      if (!account) return res.status(404).json({ error: "Account not found" });
+      if (account.gold < MYSTIC_WHEEL_COST) {
+        return res.status(400).json({ error: `You need ${MYSTIC_WHEEL_COST.toLocaleString()} gold to spin` });
+      }
+
+      const segmentIndex = Math.floor(Math.random() * MYSTIC_WHEEL_SLICES);
+      const won = MYSTIC_WHEEL_SHARD_SLICES.includes(segmentIndex);
+      const shardsWon = won ? MYSTIC_WHEEL_SHARD_AMOUNT : 0;
+      const newGold = account.gold - MYSTIC_WHEEL_COST;
+      const mysticShards = (account.mysticShards ?? 0) + shardsWon;
+
+      await db.update(accounts).set({ gold: newGold, mysticShards }).where(eq(accounts.id, accountId));
+      evictAccountCache(accountId);
+      res.json({ segmentIndex, won, shardsWon, cost: MYSTIC_WHEEL_COST, newGold, mysticShards });
     } catch (e) {
       if (e instanceof z.ZodError) return res.status(400).json({ error: e.errors[0].message });
       res.status(500).json({ error: "Wheel spin failed" });
