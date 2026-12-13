@@ -11,6 +11,7 @@ export type ItemType = typeof itemTypes[number];
 
 export const statsSchema = z.object({
   Str: z.number().optional(),
+  Def: z.number().optional(),
   Int: z.number().optional(),
   Spd: z.number().optional(),
   Luck: z.number().optional(),

@@ -1514,7 +1514,7 @@ export async function registerRoutes(
             normalized[slot] = null;
             continue;
           }
-          const value: string | null = body.equipped[slot];
+          const value: string | null = (body.equipped as Record<string, string | null>)[slot];
           if (!value) {
             normalized[slot] = null;
           } else if (inventoryById.has(value)) {
@@ -8149,7 +8149,7 @@ export async function registerRoutes(
         exp: ((pet as any).exp || 0) + petExpGain,
       } as any)));
 
-      const goldReward = victory ? Math.max(50, Math.round(battleGold(account.rank || "Novice", 1) * 0.4)) : 0;
+      const goldReward = victory ? Math.max(50, Math.round(scaleGoldReward(battleGold(1), account.rank) * 0.4)) : 0;
       if (goldReward > 0) {
         await storage.updateAccount(accountId, { gold: Number(account.gold) + goldReward } as any);
         evictAccountCache(accountId);

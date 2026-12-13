@@ -13,10 +13,11 @@ const typeConfig: Record<ItemType | "all", { label: string; icon?: typeof Sword 
   weapon: { label: "Weapons", icon: Sword },
   armor: { label: "Armor", icon: Shield },
   accessory: { label: "Accessories", icon: Gem },
+  shield: { label: "Shields", icon: Shield },
 };
 
 export function TypeFilter({ selectedType, onSelectType }: TypeFilterProps) {
-  const types: (ItemType | "all")[] = ["all", "weapon", "armor", "accessory"];
+  const types: (ItemType | "all")[] = ["all", "weapon", "armor", "accessory", "shield"];
 
   return (
     <div className="flex flex-wrap gap-2" data-testid="filter-type">
