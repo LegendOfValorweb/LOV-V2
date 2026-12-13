@@ -579,7 +579,13 @@ export class DatabaseStorage implements IStorage {
   async updateNpcProgress(id: string, floor: number, level: number): Promise<Account | undefined> {
     const [account] = await db
       .update(accounts)
-      .set({ npcFloor: floor, npcLevel: level })
+      .set({
+        npcFloor: floor,
+        npcLevel: level,
+        // Keep the deepest floor ever reached — prestige resets npcFloor but not
+        // this record, which powers the tower "skip ahead" option.
+        highestNpcFloor: sql`GREATEST(${accounts.highestNpcFloor}, ${floor})`,
+      })
       .where(eq(accounts.id, id))
       .returning();
     return account || undefined;

@@ -4674,6 +4674,21 @@ export async function registerRoutes(
     // can only be earned by clearing it.
     return playerRanks[expectedRankIndex(globalLevel - 100)] ?? "Mythical Legend";
   };
+
+  // Highest floor a player may skip back to after a prestige reset: the deepest
+  // floor they ever reached, clamped by the rank gates they can currently pass.
+  const getTowerSkipTarget = (account: { npcFloor?: number | null; highestNpcFloor?: number | null; rank?: string | null }): number | null => {
+    const floor = account.npcFloor || 1;
+    const record = Math.max(1, account.highestNpcFloor ?? 1);
+    if (record <= floor) return null;
+    const playerRankIndex = playerRanks.indexOf(account.rank as any);
+    for (let f = record; f > floor; f--) {
+      const requiredRank = getNpcRankRequirement((f - 1) * 100 + 1);
+      const requiredIndex = requiredRank ? playerRanks.indexOf(requiredRank as any) : -1;
+      if (requiredIndex === -1 || playerRankIndex >= requiredIndex) return f;
+    }
+    return null;
+  };
   
   // Challenge NPC
   app.post("/api/accounts/:accountId/npc-battle", async (req, res) => {
@@ -4889,11 +4904,11 @@ export async function registerRoutes(
         // Advance to next level (sequential progression - no skipping)
         if (level >= 100) {
           // Beat the floor boss, advance to next floor
-          if (floor < 50) {
+          if (floor < MAX_TOWER_FLOOR) {
             newFloor = floor + 1;
             newLevel = 1;
           }
-          // If floor 50, stay at max
+          // On the final floor, stay at max
         } else {
           newLevel = level + 1;
         }
@@ -5273,10 +5288,51 @@ export async function registerRoutes(
         requiredTroops,
         playerTroops,
         hasTroops,
+        highestFloor: Math.max(1, account.highestNpcFloor ?? 1),
+        skipTarget: getTowerSkipTarget(account),
       });
     } catch (error) {
       console.error("Error in get-current-npc:", error);
       res.status(500).json({ error: "Failed to get current NPC" });
+    }
+  });
+
+  // Skip back to the deepest floor already cleared (used after a prestige reset
+  // so players do not re-grind thousands of levels they have beaten before).
+  app.post("/api/accounts/:accountId/tower-skip", async (req, res) => {
+    try {
+      const account = await storage.getAccount(req.params.accountId);
+      if (!account || account.role !== "player") {
+        return res.status(404).json({ error: "Player not found" });
+      }
+
+      const floor = account.npcFloor || 1;
+      const record = Math.max(1, account.highestNpcFloor ?? 1);
+      if (record <= floor) {
+        return res.status(400).json({ error: "You have no cleared floors to skip to." });
+      }
+
+      const target = getTowerSkipTarget(account);
+      if (!target) {
+        const requiredRank = getNpcRankRequirement((record - 1) * 100 + 1);
+        return res.status(403).json({
+          error: `Your rank is too low to skip ahead — Floor ${record} demands ${requiredRank ?? "a higher rank"}.`,
+          requiredRank,
+        });
+      }
+
+      await storage.updateNpcProgress(account.id, target, 1);
+      evictAccountCache(account.id);
+      res.json({
+        success: true,
+        floor: target,
+        level: 1,
+        skippedFrom: floor,
+        message: `Skipped ahead to Floor ${target}.`,
+      });
+    } catch (error) {
+      console.error("Tower skip error:", error);
+      res.status(500).json({ error: "Failed to skip tower floors" });
     }
   });
 
@@ -12309,6 +12365,7 @@ export async function registerRoutes(
       await db.update(accounts).set({
         npcFloor: newFloor,
         npcLevel: newLevel,
+        highestNpcFloor: sql`GREATEST(${accounts.highestNpcFloor}, ${newFloor})`,
       }).where(eq(accounts.id, req.params.id));
       evictAccountCache(req.params.id);
       

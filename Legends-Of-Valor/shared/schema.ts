@@ -404,6 +404,9 @@ export const accounts = pgTable("accounts", {
   reputationData: jsonb("reputation_data").$type<Record<string, number>>().default({}),
   npcFloor: integer("npc_floor").notNull().default(1),
   npcLevel: integer("npc_level").notNull().default(1),
+  // Deepest tower floor ever reached. Prestige resets npcFloor but not this
+  // record, so a reincarnated champion can skip back to floors they cleared.
+  highestNpcFloor: integer("highest_npc_floor").notNull().default(1),
   equippedPetId: varchar("equipped_pet_id"),
   lastActive: timestamp("last_active").defaultNow(),
   // V2: Story progression tracking

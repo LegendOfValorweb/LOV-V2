@@ -45,7 +45,7 @@ const elementColors: Record<string, string> = {
 export default function NpcBattle() {
   useZoneDiscovery("mystic_tower");
   const [, navigate] = useLocation();
-  const { account, logout } = useGame();
+  const { account, logout, refetchAccount } = useGame();
   const { toast } = useToast();
   const queryClient = useQueryClient();
   
@@ -170,6 +170,34 @@ export default function NpcBattle() {
     onError: (error: any) => {
       const raw = String(error?.message ?? "");
       let description = "Battle failed";
+      const jsonStart = raw.indexOf("{");
+      if (jsonStart >= 0) {
+        try {
+          const body = JSON.parse(raw.slice(jsonStart));
+          if (body?.message || body?.error) description = body.message || body.error;
+        } catch {
+          // keep the generic message
+        }
+      }
+      toast({ title: "Error", description, variant: "destructive" });
+    },
+  });
+
+  // Skip back to the deepest floor cleared before a prestige reset.
+  const skipMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", `/api/accounts/${account?.id}/tower-skip`);
+      return res.json();
+    },
+    onSuccess: (result) => {
+      setBattleResult(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts", account?.id, "current-npc"] });
+      refetchAccount();
+      toast({ title: "Skipped ahead", description: result.message || `You are now on Floor ${result.floor}.` });
+    },
+    onError: (error: any) => {
+      const raw = String(error?.message ?? "");
+      let description = "Failed to skip ahead";
       const jsonStart = raw.indexOf("{");
       if (jsonStart >= 0) {
         try {
@@ -313,6 +341,25 @@ export default function NpcBattle() {
                     </div>
                   ))}
                 </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {currentNpc?.skipTarget && (
+            <Card className="mb-6 border-primary/40 bg-primary/5">
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-primary">
+                  <ChevronRight className="w-5 h-5" />
+                  Skip Ahead
+                </CardTitle>
+                <CardDescription>
+                  You already climbed to Floor {currentNpc.highestFloor}. Skip the levels you have beaten before and jump straight to Floor {currentNpc.skipTarget}.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Button onClick={() => skipMutation.mutate()} disabled={skipMutation.isPending} data-testid="button-skip-floor">
+                  {skipMutation.isPending ? "Climbing..." : `Skip to Floor ${currentNpc.skipTarget}`}
+                </Button>
               </CardContent>
             </Card>
           )}
