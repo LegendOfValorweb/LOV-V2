@@ -181,6 +181,26 @@ export function towerDebuff(globalLevel: number): TowerDebuff | null {
   };
 }
 
+// ─── Extended tower troop requirement (floors 51-100) ─────────────────────────
+// Above floor 50 the Mystic Tower refuses a lone champion: an army must march
+// with them. The required force starts at 500 soldiers on floor 51 and grows to
+// 20,000 by floor 100 — roughly what Champion-tier army upkeep can sustain.
+export const TOWER_TROOP_REQUIREMENT_START_FLOOR = BASE_TOWER_FLOORS + 1;
+
+const TOWER_TROOP_BASE = 500;
+const TOWER_TROOP_TOP_MULTIPLIER = 40;
+
+/** Soldiers needed to challenge the tower at this level, or 0 below floor 51. */
+export function towerTroopRequirement(globalLevel: number): number {
+  const level = Math.max(1, globalLevel);
+  const floor = Math.floor((level - 1) / LEVELS_PER_FLOOR) + 1;
+  if (floor < TOWER_TROOP_REQUIREMENT_START_FLOOR) return 0;
+  const span = MAX_TOWER_FLOOR - TOWER_TROOP_REQUIREMENT_START_FLOOR;
+  const progress = span <= 0 ? 1 : Math.min(1, (floor - TOWER_TROOP_REQUIREMENT_START_FLOOR) / span);
+  const required = TOWER_TROOP_BASE * Math.pow(TOWER_TROOP_TOP_MULTIPLIER, progress);
+  return Math.round(required / 10) * 10;
+}
+
 /** Apply a tower debuff, never letting a stat drop below 10% of its value. */
 export function applyTowerDebuff<T extends { Str: number; Def: number; Spd: number; Int: number; Luck: number }>(
   stats: T,

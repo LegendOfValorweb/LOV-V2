@@ -22,7 +22,7 @@ import {
 } from "./server-achievements";
 import { storage, evictAccountCache, evictInventoryCache } from "./storage";
 import { applyRankStatBonus, scaleGoldReward, getMaxTrainingBatch, maxItemStatBoost } from "@shared/power-calc";
-import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
+import { battleGold, npcPower, npcStatProfile, expectedRankIndex, RANK_WINS_REQUIRED, RANK_FLOOR_REQUIRED, PET_RENAME_COST, MAX_TOWER_FLOOR, towerDebuff, applyTowerDebuff, towerTroopRequirement, starRankUpCostForRank, type StarRankUpCost } from "@shared/balance";
 import { VALOR_PACKS as VALOR_SHOP_PACKS, getValorPack, valorPackContents, valorItemLabel } from "@shared/valor-shop";
 import { db } from "./db";
 import { registerSeasonalRoutes } from "./seasonal";
@@ -4710,6 +4710,21 @@ export async function registerRoutes(
         }
       }
       
+      // Extended tower (floors 51-100): an army must march with the challenger.
+      const requiredTroops = towerTroopRequirement(globalLevel);
+      if (requiredTroops > 0) {
+        const troopRows = await db.select().from(armies).where(eq(armies.accountId, account.id));
+        const playerTroops = troopRows.reduce((sum, row) => sum + (row.count || 0), 0);
+        if (playerTroops < requiredTroops) {
+          return res.status(403).json({
+            error: "Army required",
+            message: `Floor ${floor} needs at least ${requiredTroops.toLocaleString()} troops in your army — you have ${playerTroops.toLocaleString()}.`,
+            requiredTroops,
+            playerTroops,
+          });
+        }
+      }
+      
       // V2 Combat Engine: Build player combatant using unified stat helper
       const rawStats = await getPlayerTotalStats(account.id);
       let totalStats = applyRaceModifiers(rawStats, account.race);
@@ -5228,6 +5243,15 @@ export async function registerRoutes(
       const playerRankIndex = playerRanks.indexOf(account.rank as any);
       const requiredRankIndex = requiredRank ? playerRanks.indexOf(requiredRank as any) : -1;
       const canFight = requiredRankIndex === -1 || playerRankIndex >= requiredRankIndex;
+
+      // Extended tower (floors 51-100) also demands an army to march with you.
+      const requiredTroops = towerTroopRequirement(globalLevel);
+      let playerTroops = 0;
+      if (requiredTroops > 0) {
+        const troopRows = await db.select().from(armies).where(eq(armies.accountId, account.id));
+        playerTroops = troopRows.reduce((sum, row) => sum + (row.count || 0), 0);
+      }
+      const hasTroops = requiredTroops === 0 || playerTroops >= requiredTroops;
       
       res.json({
         floor,
@@ -5246,6 +5270,9 @@ export async function registerRoutes(
         canFight,
         playerRank: account.rank,
         debuff,
+        requiredTroops,
+        playerTroops,
+        hasTroops,
       });
     } catch (error) {
       console.error("Error in get-current-npc:", error);
