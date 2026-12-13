@@ -1,19 +1,20 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { storageGet, storageSet, storageRemove } from "./safe-storage";
 
 export const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 
 const TOKEN_KEY = "lov_token";
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  return storageGet(TOKEN_KEY);
 }
 
 export function setStoredToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token);
+  storageSet(TOKEN_KEY, token);
 }
 
 export function clearStoredToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  storageRemove(TOKEN_KEY);
 }
 
 export function getAuthHeaders(): Record<string, string> {

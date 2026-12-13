@@ -13,6 +13,7 @@ import type { Account, InventoryItem, Item } from "@shared/schema";
 import { ALL_ITEMS } from "./items-data";
 import { useToast } from "@/hooks/use-toast";
 import { API_BASE_URL, setStoredToken, clearStoredToken, getAuthHeaders } from "./queryClient";
+import { storageGet, storageSet, storageRemove, sessionSet } from "./safe-storage";
 
 interface GameContextType {
   account: Account | null;
@@ -47,18 +48,40 @@ export function GameProvider({ children }: { children: ReactNode }) {
 
   // Helper to sync local account to "global" mock storage
   const syncToGlobal = (acc: Account) => {
-    const globalAccounts = JSON.parse(localStorage.getItem(GLOBAL_ACCOUNTS_KEY) || "[]");
+    let globalAccounts: any[] = [];
+    try {
+      globalAccounts = JSON.parse(storageGet(GLOBAL_ACCOUNTS_KEY) || "[]");
+    } catch {
+      globalAccounts = [];
+    }
     const index = globalAccounts.findIndex((a: any) => a.username === acc.username);
     if (index > -1) {
       globalAccounts[index] = acc;
     } else {
       globalAccounts.push(acc);
     }
-    localStorage.setItem(GLOBAL_ACCOUNTS_KEY, JSON.stringify(globalAccounts));
+    storageSet(GLOBAL_ACCOUNTS_KEY, JSON.stringify(globalAccounts));
   };
 
+  // The cached bag is only a fallback for a first load with no network. It must
+  // never replace a list that already came from the server: a failed refresh
+  // used to overwrite the live bag with an older snapshot, which read as items
+  // disappearing after an equip.
+  const useCachedInventory = useCallback((username: string) => {
+    setInventory((current) => {
+      if (current.length > 0) return current;
+      const savedInventory = storageGet(INVENTORY_STORAGE_PREFIX + username);
+      if (!savedInventory) return current;
+      try {
+        return JSON.parse(savedInventory) as InventoryItem[];
+      } catch {
+        return current;
+      }
+    });
+  }, []);
+
   const loadAccountData = async (username: string) => {
-    const savedAccount = localStorage.getItem(ACCOUNT_STORAGE_PREFIX + username);
+    const savedAccount = storageGet(ACCOUNT_STORAGE_PREFIX + username);
     
     if (savedAccount) {
       const cachedAcc = JSON.parse(savedAccount);
@@ -74,7 +97,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (accountResponse.ok) {
           const freshAccount = await accountResponse.json();
           setAccountState(freshAccount);
-          localStorage.setItem(ACCOUNT_STORAGE_PREFIX + username, JSON.stringify(freshAccount));
+          storageSet(ACCOUNT_STORAGE_PREFIX + username, JSON.stringify(freshAccount));
           syncToGlobal(freshAccount);
         }
       } catch (error) {
@@ -90,28 +113,23 @@ export function GameProvider({ children }: { children: ReactNode }) {
         if (response.ok) {
           const data = await response.json();
           setInventory(data);
-          localStorage.setItem(INVENTORY_STORAGE_PREFIX + username, JSON.stringify(data));
+          storageSet(INVENTORY_STORAGE_PREFIX + username, JSON.stringify(data));
         }
       } catch (error) {
         console.error("Failed to load inventory from API:", error);
-        const savedInventory = localStorage.getItem(INVENTORY_STORAGE_PREFIX + username);
-        if (savedInventory) {
-          setInventory(JSON.parse(savedInventory));
-        } else {
-          setInventory([]);
-        }
+        useCachedInventory(username);
       }
     }
   };
 
   useEffect(() => {
-    const savedSession = localStorage.getItem(SESSION_KEY);
+    const savedSession = storageGet(SESSION_KEY);
     if (savedSession) {
       try {
         const { username } = JSON.parse(savedSession);
         loadAccountData(username);
       } catch (e) {
-        localStorage.removeItem(SESSION_KEY);
+        storageRemove(SESSION_KEY);
       }
     }
     setIsLoading(false);
@@ -121,8 +139,8 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // cached account and send the player back to the login screen with a reason.
   useEffect(() => {
     const onUnauthorized = () => {
-      if (!localStorage.getItem(SESSION_KEY)) return;
-      localStorage.removeItem(SESSION_KEY);
+      if (!storageGet(SESSION_KEY)) return;
+      storageRemove(SESSION_KEY);
       setAccountState(null);
       setInventory([]);
       // Let the caller's own error toast land first, then replace it with the
@@ -142,11 +160,11 @@ export function GameProvider({ children }: { children: ReactNode }) {
   const setAccount = useCallback((acc: Account | null) => {
     setAccountState(acc);
     if (acc) {
-      localStorage.setItem(SESSION_KEY, JSON.stringify({ username: acc.username }));
-      localStorage.setItem(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
+      storageSet(SESSION_KEY, JSON.stringify({ username: acc.username }));
+      storageSet(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
       syncToGlobal(acc);
     } else {
-      localStorage.removeItem(SESSION_KEY);
+      storageRemove(SESSION_KEY);
     }
   }, []);
 
@@ -168,9 +186,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
         }
         const { token: _tok, ...acc } = data;
         setAccount(acc);
-        localStorage.setItem(SESSION_KEY, JSON.stringify({ username: acc.username }));
-        localStorage.setItem(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
-        sessionStorage.setItem('lov_just_logged_in', 'true');
+        storageSet(SESSION_KEY, JSON.stringify({ username: acc.username }));
+        storageSet(ACCOUNT_STORAGE_PREFIX + acc.username, JSON.stringify(acc));
+        sessionSet('lov_just_logged_in', 'true');
         syncToGlobal(acc);
         // Load inventory immediately so gear is usable without a page reload
         try {
@@ -181,7 +199,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
           if (invRes.ok) {
             const inv = await invRes.json();
             setInventory(inv);
-            localStorage.setItem(INVENTORY_STORAGE_PREFIX + acc.username, JSON.stringify(inv));
+            storageSet(INVENTORY_STORAGE_PREFIX + acc.username, JSON.stringify(inv));
           }
         } catch (e) {
           console.error("Failed to load inventory after login:", e);
@@ -217,32 +235,32 @@ export function GameProvider({ children }: { children: ReactNode }) {
       console.error("Logout API failed", e);
     }
     clearStoredToken();
-    localStorage.removeItem(SESSION_KEY);
+    storageRemove(SESSION_KEY);
     setAccountState(null);
     setInventory([]);
   }, []);
 
   const refreshInventory = useCallback(async () => {
-    if (account) {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/accounts/${account.id}/inventory`, {
-          credentials: "include",
-          headers: { ...getAuthHeaders() },
-        });
-        if (response.ok) {
-          const data = await response.json();
-          setInventory(data);
-          localStorage.setItem(INVENTORY_STORAGE_PREFIX + account.username, JSON.stringify(data));
-        }
-      } catch (error) {
-        console.error("Failed to refresh inventory:", error);
-        const savedInventory = localStorage.getItem(INVENTORY_STORAGE_PREFIX + account.username);
-        if (savedInventory) {
-          setInventory(JSON.parse(savedInventory));
-        }
+    if (!account) return;
+    let fresh: InventoryItem[] | null = null;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/accounts/${account.id}/inventory`, {
+        credentials: "include",
+        headers: { ...getAuthHeaders() },
+      });
+      if (response.ok) {
+        fresh = await response.json();
       }
+    } catch (error) {
+      console.error("Failed to refresh inventory:", error);
     }
-  }, [account]);
+    if (fresh) {
+      setInventory(fresh);
+      storageSet(INVENTORY_STORAGE_PREFIX + account.username, JSON.stringify(fresh));
+      return;
+    }
+    useCachedInventory(account.username);
+  }, [account, useCachedInventory]);
 
   const refetchAccount = useCallback(async () => {
     if (!account) return;
@@ -254,7 +272,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
       if (response.ok) {
         const freshAccount = await response.json();
         setAccountState(freshAccount);
-        localStorage.setItem(ACCOUNT_STORAGE_PREFIX + freshAccount.username, JSON.stringify(freshAccount));
+        storageSet(ACCOUNT_STORAGE_PREFIX + freshAccount.username, JSON.stringify(freshAccount));
         syncToGlobal(freshAccount);
       }
     } catch (error) {
@@ -316,7 +334,7 @@ export function GameProvider({ children }: { children: ReactNode }) {
         setAccount,
         setInventory: (inv) => {
           setInventory(inv);
-          if (account) localStorage.setItem(INVENTORY_STORAGE_PREFIX + account.username, JSON.stringify(inv));
+          if (account) storageSet(INVENTORY_STORAGE_PREFIX + account.username, JSON.stringify(inv));
         },
         addToInventory,
         spendGold,
